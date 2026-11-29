@@ -32,9 +32,6 @@ struct ChannelGuideView: View {
     @State private var windowStart: Date?
     /// The time Up and Down aim for; nil means now.
     @State private var focusTime: Date?
-    /// The programme focused last, so the guide keeps its place while focus is away (a details card, the player, the
-    /// day row or the controls above): its row stays reachable and focus returns to it rather than the first channel.
-    @State private var resumeCell: String?
     @State private var gridWidth: CGFloat = 1500
     /// Fetching an earlier programme to play on demand.
     @State private var opening: Task<Void, Never>?
@@ -145,7 +142,6 @@ struct ChannelGuideView: View {
         .onChange(of: focusedCell) { old, cell in
             lastFocusMove = Date()
             guard let cell else { return }
-            if !cell.hasPrefix(Self.edgePrefix) { resumeCell = cell }
             if cell.hasPrefix(Self.edgePrefix) {
                 // Left from the first programme on screen: page back, or return to where focus was.
                 guard let old else { return }
@@ -276,10 +272,8 @@ struct ChannelGuideView: View {
         let start = start(now)
         let end = start.addingTimeInterval(Double(width / pointsPerMinute) * 60)
         let aim = min(max(focusTime ?? now, start), end.addingTimeInterval(-60))
-        // While focus is away from the programmes, only the row it left takes focus, so it comes back there.
-        let focusRow = rowID(focusedCell)
-        let currentRow = focusRow ?? resumeRow
-        let neighbours = focusRow == nil && currentRow != nil ? [] : neighbourRows(of: currentRow)
+        let currentRow = rowID(focusedCell)
+        let neighbours = neighbourRows(of: currentRow)
         func x(_ date: Date) -> CGFloat { CGFloat(date.timeIntervalSince(start) / 60) * pointsPerMinute }
         let marks = stride(from: ChannelGuide.halfHour(start, roundingUp: true).timeIntervalSinceReferenceDate, to: end.timeIntervalSinceReferenceDate - 1500, by: 1800)
             .map { Date(timeIntervalSinceReferenceDate: $0) }
@@ -309,9 +303,9 @@ struct ChannelGuideView: View {
             HStack(alignment: .top, spacing: gap) {
                 VStack(alignment: .leading, spacing: gap) {
                     Color.clear.frame(width: channelWidth, height: rulerHeight)
-                    ForEach(split.lead) { row in rowName(row, focusRow: focusRow) }
+                    ForEach(split.lead) { row in rowName(row, currentRow: currentRow) }
                     ForEach(additionalStreams) { stream in channelName(stream.title) }
-                    ForEach(split.themed) { row in rowName(row, focusRow: focusRow) }
+                    ForEach(split.themed) { row in rowName(row, currentRow: currentRow) }
                 }
                 VStack(alignment: .leading, spacing: gap) {
                     ZStack(alignment: .topLeading) {
@@ -343,11 +337,6 @@ struct ChannelGuideView: View {
             }.padding(.bottom, 60)
         }
     }
-    /// The row focus last left, while it is still on screen with something to land on.
-    private var resumeRow: String? {
-        guard let id = rowID(resumeCell) else { return nil }
-        return landings(now: Date()).contains { $0.row == id } ? id : nil
-    }
     /// The programme to land on in each row, top to bottom, for the time Up and Down aim for.
     private func landings(now: Date) -> [(row: String, cell: String)] {
         let start = start(now), end = start.addingTimeInterval(span)
@@ -365,9 +354,8 @@ struct ChannelGuideView: View {
         let order = rowOrder
         guard let new = rowID(cell), !cell.hasPrefix(Self.edgePrefix), let to = order.firstIndex(of: new) else { return nil }
         let rows = landings(now: Date())
-        if old == nil {   // entering from the day row: the row focus left, else the first with something to land on
+        if old == nil {   // entering from the day row: the first row with something to land on
             guard Date().timeIntervalSince(leftDays) < 0.3 else { return nil }
-            if let resume = resumeRow, let landing = rows.first(where: { $0.row == resume }) { return landing.cell }
             return rows.first?.cell
         }
         guard let old, !old.hasPrefix(Self.edgePrefix), let previous = rowID(old), previous != new, let from = order.firstIndex(of: previous) else { return nil }
@@ -382,9 +370,8 @@ struct ChannelGuideView: View {
             try? await Task.sleep(nanoseconds: 80_000_000)
             guard Date().timeIntervalSince(lastFocusMove) > 0.3 else { return }
             let now = Date(), rows = landings(now: now)
-            guard let cell = focusedCell else {   // from the day row into the guide, where focus left it
-                let resume = resumeRow.flatMap { id in rows.first { $0.row == id } }
-                if down, focusedDay != nil, let target = resume ?? rows.first { focusedCell = target.cell }
+            guard let cell = focusedCell else {   // from the day row into the guide
+                if down, focusedDay != nil, let first = rows.first { focusedCell = first.cell }
                 return
             }
             // Rows above or below the current one, nearest first.
@@ -415,13 +402,12 @@ struct ChannelGuideView: View {
         }
         return true
     }
-    /// The channel name; Left from its row's first programme on screen is caught here (only on the focused row).
-    private func rowName(_ row: GuideChannel, focusRow: String?) -> some View {
+    private func rowName(_ row: GuideChannel, currentRow: String?) -> some View {
         channelName(row.channel.title).overlay {
             Button {} label: { Color.clear }
                 .buttonStyle(GuideEdgeStyle())
                 .focused($focusedCell, equals: Self.edgePrefix + row.id)
-                .disabled(focusRow != row.id)
+                .disabled(currentRow != row.id)
                 .accessibilityHidden(true)
         }
     }
