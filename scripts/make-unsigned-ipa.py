@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a separately built unsigned tvOS app; never signs or uploads."""
+"""Package a separately built unsigned tvOS app; uses no signing identity and never uploads."""
 import importlib.util
 from pathlib import Path
 import plistlib
@@ -10,6 +10,18 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+def request_app_group(executable,metadata):
+    """Ad-hoc sign (no certificate) so a re-signing installer sees that the App Group is wanted."""
+    # Signed away from the bundle: given a bundle's main executable, codesign seals the whole bundle.
+    with tempfile.TemporaryDirectory(prefix='telly-sign-') as folder:
+        copy = Path(folder) / executable.name
+        entitlements = Path(folder) / 'request.entitlements'
+        shutil.copy(executable,copy)
+        entitlements.write_bytes(plistlib.dumps({'com.apple.security.application-groups':[metadata['TellyAppGroup']]}))
+        subprocess.run(['codesign','--force','--sign','-','--identifier',metadata['CFBundleIdentifier'],
+                        '--entitlements',str(entitlements),str(copy)],check=True)
+        shutil.copy(copy,executable)
 
 def main():
     if len(sys.argv) != 2:
@@ -24,7 +36,9 @@ def main():
     app = staged
     for bundle in [app] + list((app / 'PlugIns').glob('*.appex')):
         metadata = plistlib.loads((bundle / 'Info.plist').read_bytes())
-        subprocess.run(['xcrun','strip','-S',str(bundle/metadata['CFBundleExecutable'])],check=True)
+        executable = bundle / metadata['CFBundleExecutable']
+        subprocess.run(['xcrun','strip','-S',str(executable)],check=True)
+        request_app_group(executable,metadata)
     info = plistlib.loads((app / 'Info.plist').read_bytes())
     version = info['CFBundleShortVersionString']
     destination = ROOT / 'dist' / f'Telly-{version}-public-unsigned.ipa'

@@ -117,7 +117,7 @@ struct ITVCatalogueView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                HStack { ProviderBadge(provider: .itv); Text("ITV programmes").font(.largeTitle).bold(); Spacer()
+                HStack { ProviderBadge(provider: .itv); Text("ITV programmes").font(.tellyTitle); Spacer()
                     Button("Refresh") { retry += 1 }.disabled(loading)
                 }
                 ScrollView(.horizontal) {
@@ -126,9 +126,9 @@ struct ITVCatalogueView: View {
                         ForEach(store.categories) { category in Button(category.title) { path = category.path } }
                     }.padding(.vertical, 20).padding(.horizontal, 12)
                 }.scrollClipDisabled()
-                if let error { Text(error).font(.callout).foregroundStyle(.orange) }
+                if let error { Text(error).font(.tellyBody).foregroundStyle(.orange) }
                 ITVProgrammeRails(rails: rails, catalogue: catalogue, library: library)
-                if rails.isEmpty && !loading { Text("No ITV programmes are currently available.") }
+                if rails.isEmpty && !loading { Text("No ITV programmes are currently available.").font(.tellyBody) }
             }.padding(60)
         }.task(id: "\(path)-\(retry)") {
             let requested = path
@@ -151,7 +151,7 @@ struct ITVProgrammeRails: View {
         ForEach(rails) { rail in
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text(rail.title).font(.title2).bold(); Spacer()
+                    Text(rail.title).font(.tellyHeading); Spacer()
                     if let path = rail.more {
                         NavigationLink("View all") { ITVCollectionView(title: rail.title, path: path, catalogue: catalogue, library: library) }
                     }
@@ -175,7 +175,7 @@ struct ITVHomeRows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
             HomepageNetworkHeading(provider:.itv,title:"Discover ITV")
-            if let warning = store.warning { Text(warning).font(.callout).foregroundStyle(.secondary) }
+            if let warning = store.warning { Text(warning).font(.tellyBody).foregroundStyle(.secondary) }
             ITVProgrammeRails(rails: Array(store.home.prefix(4)), catalogue: catalogue, library: library)
         }
     }
@@ -195,8 +195,8 @@ struct ITVCollectionView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 25) {
-                HStack { Text(title).font(.largeTitle).bold(); Spacer(); CategorySortToggle() }
-                if let error { Text(error).foregroundStyle(.orange); Button("Retry") { retry += 1 } }
+                HStack { Text(title).font(.tellyTitle); Spacer(); CategorySortToggle() }
+                if let error { Text(error).font(.tellyBody).foregroundStyle(.orange); Button("Retry") { retry += 1 } }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 28)], spacing: 30) {
                     ForEach(CategorySorting.sorted(shows,by:sortOrder,cached:catalogue.categoryDates)) { show in
                         NavigationLink { CatalogueShowView(show: show, catalogue: catalogue, library: library) }
@@ -204,7 +204,7 @@ struct ITVCollectionView: View {
                     }
                 }.accessibilityIdentifier("itv-collection-grid")
                 if !loading && error == nil && shows.isEmpty {
-                    Text("No programmes are currently available in this collection.").foregroundStyle(.secondary)
+                    Text("No programmes are currently available in this collection.").font(.tellyBody).foregroundStyle(.secondary)
                 }
             }.padding(60)
         }.onExitCommand { dismiss() }.task(id: retry) {
@@ -233,7 +233,7 @@ struct ITVCategoryGrid: View {
     @ObservedObject var library: Library
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            HStack { ProviderBadge(provider: .itv); Text("ITV categories").font(.title2).bold() }
+            HStack { ProviderBadge(provider: .itv); Text("ITV categories").font(.tellyHeading) }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 3), spacing: 24) {
                 ForEach(store.categories) { category in
                     NavigationLink { ITVCatalogueView(store: store, catalogue: catalogue, library: library, path: category.path) }

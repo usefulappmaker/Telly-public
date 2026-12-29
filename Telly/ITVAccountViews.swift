@@ -64,10 +64,10 @@ struct ITVAccountView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 ProviderBadge(provider: .itv)
-                Text(account.signedIn ? "ITV account" : "Sign in to ITV").font(.largeTitle).bold()
+                Text(account.signedIn ? "ITV account" : "Sign in to ITV").font(.tellyTitle)
                 if account.signedIn {
-                    Text("You’re signed in. ITV live channels are ready to watch.").font(.title3)
-                    Text("Channel availability follows your ITV account and region.").foregroundStyle(.secondary)
+                    Text("You’re signed in. ITV live channels are ready to watch.").font(.tellyBody)
+                    Text("Channel availability follows your ITV account and region.").font(.tellyBody).foregroundStyle(.secondary)
                     Button("Sign out of ITV") { Task { await account.signOut(); model.retry += 1 } }
                 } else if checkedAccount {
                     HStack(alignment: .top, spacing: 55) {
@@ -77,21 +77,21 @@ struct ITVAccountView: View {
                                 .accessibilityLabel("Scan to sign in on ITV’s website")
                         }
                         VStack(alignment: .leading, spacing: 22) {
-                            Text("Scan the QR code with your phone, or visit").font(.title3)
-                            Text("itv.com/pair").font(.title2).bold()
-                            Text("Sign in to ITV and enter this code:")
+                            Text("Scan the QR code with your phone, or visit").font(.tellyBody)
+                            Text("itv.com/pair").font(.tellyHeading)
+                            Text("Sign in to ITV and enter this code:").font(.tellyBody)
                             if let code = model.code {
-                                Text(code).font(.system(size: 66, weight: .bold, design: .monospaced)).tracking(7)
+                                Text(code).font(.system(size: 66, weight: .semibold, design: .monospaced)).tracking(7)
                                     .accessibilityLabel("ITV code " + code.map(String.init).joined(separator: " "))
                             }
-                            Text(model.status).foregroundStyle(.secondary)
+                            Text(model.status).font(.tellyBody).foregroundStyle(.secondary)
                         }
                     }
-                    Text("Telly will connect automatically once ITV confirms your sign-in.").foregroundStyle(.secondary)
-                    if let error = model.error { Text(error).foregroundStyle(.orange) }
+                    Text("Telly will connect automatically once ITV confirms your sign-in.").font(.tellyBody).foregroundStyle(.secondary)
+                    if let error = model.error { Text(error).font(.tellyBody).foregroundStyle(.orange) }
                     Button("Get a new code") { model.retry += 1 }
-                } else { Text("Checking ITV sign-in…").foregroundStyle(.secondary) }
-                if let error = account.error { Text(error).foregroundStyle(.orange) }
+                } else { Text("Checking ITV sign-in…").font(.tellyBody).foregroundStyle(.secondary) }
+                if let error = account.error { Text(error).font(.tellyBody).foregroundStyle(.orange) }
                 Button("Close") { dismiss() }
             }.padding(70)
         }.task(id: "\(phase)-\(model.retry)") {

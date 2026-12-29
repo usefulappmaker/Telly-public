@@ -1,5 +1,6 @@
 import Foundation
 
+private actor Early { var titles = [[String]](); func add(_ value: [String]) { titles.append(value) } }
 @main struct UCatalogueTests {
     static func data(_ path: String) throws -> Data { try Data(contentsOf:URL(fileURLWithPath:path)) }
     static func main() async throws {
@@ -41,6 +42,11 @@ import Foundation
         precondition(details.episodes.first?.programme.id == "u:6406235534112")
         precondition(details.episodes.first?.programme.showID == show.id)
         precondition(details.episodes.first?.seriesTitle == "Series 5")
+        precondition(details.episodes.first?.subtitle == "Episode 1 · The Rival", "The episode number comes first")
+        // The same form for every broadcaster, without saying the number twice.
+        precondition(CatalogueEpisode.label(number: 3, name: "Episode 3") == "Episode 3" && CatalogueEpisode.label(number: 3, name: nil) == "Episode 3")
+        precondition(CatalogueEpisode.label(number: 3, name: "Episode 3 - The Verdict") == "Episode 3 · The Verdict")
+        precondition(CatalogueEpisode.label(number: 9, name: "Series 4 Episode 3") == "Series 4 Episode 3" && CatalogueEpisode.label(number: nil, name: "Pilot") == "Pilot")
         let episode = (try JSONSerialization.jsonObject(with:series) as! [String:Any])["episodes"] as! [[String:Any]]
         var expired = episode[0]; expired["available_end_unix"] = now.timeIntervalSince1970 - 1
         precondition(UCatalogueAPI.episode(expired,show:show,series:"Episodes",now:now) == nil)
@@ -58,6 +64,20 @@ import Foundation
         let duplicateAPI = UCatalogueAPI(fetch: { $0.path == "/vod/brand" ? brand : duplicateData })
         let deduplicated = try await duplicateAPI.details(show,now:now)
         precondition(deduplicated.episodes.count == 6)
+        // The newest series is handed over first, then all of them.
+        var two = try JSONSerialization.jsonObject(with:brand) as! [String:Any]
+        two["series"] = [["id":"1","number":1],["id":"2","number":2]]
+        let twoData = try JSONSerialization.data(withJSONObject:two)
+        let raw = try JSONSerialization.jsonObject(with:series) as! [String:Any]
+        let halves = try [("1",Array(episode.prefix(2))),("2",Array(episode.suffix(4)))].map { id, episodes -> Data in
+            var part = raw; part["id"] = id; part["episodes"] = episodes
+            return try JSONSerialization.data(withJSONObject:part)
+        }
+        let early = Early()
+        let both = try await UCatalogueAPI(fetch: { $0.path == "/vod/brand" ? twoData : halves[$0.query!.hasSuffix("=2") ? 1 : 0] }).details(show,now:now) { await early.add($0.episodes.map(\.seriesTitle)) }
+        let first = await early.titles
+        precondition(first == [Array(repeating:"Series 2",count:4)], "The newest series arrives alone, once")
+        precondition(both.episodes.count == 6 && Set(both.episodes.map(\.seriesTitle)) == ["Series 1","Series 2"], "The rest follow")
         do {
             _ = try await UCatalogueAPI(fetch: { _ in Data("{}".utf8) }).details(show)
             fatalError("Malformed metadata must fail visibly")

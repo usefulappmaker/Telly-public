@@ -10,10 +10,10 @@ struct UHDCategoryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                Text("4K UHD").font(.largeTitle).bold()
-                if let error = index.error { Text(error).font(.callout).foregroundStyle(.orange) }
+                Text("4K UHD").font(.tellyTitle)
+                if let error = index.error { Text(error).font(.tellyBody).foregroundStyle(.orange) }
                 HStack(spacing: 24) {
-                    Text("\(shows.count) programmes").font(.callout)
+                    Text("\(shows.count) programmes").font(.tellyBody)
                     Spacer()
                     Button { index.requestRefresh() } label: {
                         Text("Check for updates")
@@ -26,7 +26,7 @@ struct UHDCategoryView: View {
                         }.buttonStyle(ProgrammeCardStyle())
                     }
                 }
-                if shows.isEmpty && !index.loading { Text("No UHD listings are currently saved. Check for updates to retry.") }
+                if shows.isEmpty && !index.loading { Text("No UHD listings are currently saved. Check for updates to retry.").font(.tellyBody) }
             }.padding(60)
         }
     }
@@ -62,14 +62,14 @@ struct CatalogueSearchView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                if let error = search.state.error { Text(error).font(.callout).foregroundStyle(.secondary) }
+                if let error = search.state.error { Text(error).font(.tellyBody).foregroundStyle(.secondary) }
                 if !search.state.query.isEmpty {
                     HStack(spacing: 24) {
-                        Text("\(results.count) \(results.count == 1 ? "result" : "results")").font(.title3)
+                        Text("\(results.count) \(results.count == 1 ? "result" : "results")").font(.tellyBody)
                         Spacer()
                         if pages > 1 {
                             Button("Previous") { page -= 1 }.disabled(page <= 1)
-                            Text("\(min(page, pages)) / \(pages)")
+                            Text("\(min(page, pages)) / \(pages)").font(.tellyBody)
                             Button("Next") { page += 1 }.disabled(page >= pages)
                         }
                     }.frame(height:46)
@@ -78,7 +78,7 @@ struct CatalogueSearchView: View {
                             NavigationLink { CatalogueShowView(show:show,catalogue:catalogue,library:library) } label: { ShowCard(show:show) }.buttonStyle(ProgrammeCardStyle())
                         }
                     }
-                    if results.isEmpty && !search.state.searching { Text("No results.") }
+                    if results.isEmpty && !search.state.searching { Text("No results.").font(.tellyBody) }
                 }
             }.padding(60)
         }.searchable(text:$query,prompt:"Search")

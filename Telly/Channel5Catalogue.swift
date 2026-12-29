@@ -63,10 +63,9 @@ struct Channel5CatalogueAPI {
         guard let id = d["id"] as? String, id.range(of:#"^[A-Za-z0-9-]+$"#,options:.regularExpression) != nil,
               let end = (d["vod_e"] as? NSNumber)?.doubleValue, end > now.timeIntervalSince1970,
               let start = (d["vod_s"] as? NSNumber)?.doubleValue, start <= now.timeIntervalSince1970 else { return nil }
-        let title = d["title"] as? String ?? "Episode"
         let number = d["ep_num"] as? Int
         let standalone = show.singleEpisode || season.isEmpty
-        let label = standalone ? show.title : number.map { "Episode \($0) · \(title)" } ?? title
+        let label = standalone ? show.title : CatalogueEpisode.label(number: number, name: d["title"] as? String)
         let milliseconds = (d["len"] as? NSNumber)?.doubleValue ?? 0
         let duration = milliseconds > 0 ? "\(Int((milliseconds/60000).rounded())) mins" : ""
         let guidance = [d["rat"] as? String,d["adv"] as? String].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator:" · ")
@@ -74,7 +73,9 @@ struct Channel5CatalogueAPI {
         p.showID = show.id; p.showTitle = show.title; p.episodeSubtitle = label; p.durationText = duration
         return CatalogueEpisode(programme:p,subtitle:label,duration:duration,sliceID:standalone ? "c5:standalone" : "c5:series:"+season,seriesTitle:standalone ? "Programme" : "Series "+season,parentPosition:number)
     }
-    func details(_ original: CatalogueShow, now: Date = Date()) async throws -> CatalogueShow {
+    /// Channel 5 takes seconds to answer, once for each series, so `partial` gets the newest series as soon as it is
+    /// in, ahead of the others.
+    func details(_ original: CatalogueShow, now: Date = Date(), partial: PartialShow? = nil) async throws -> CatalogueShow {
         let id = String(original.id.dropFirst(3))
         guard original.provider == .channel5, id.range(of:#"^[0-9]+$"#,options:.regularExpression) != nil else { throw Channel5Error.message("Invalid Channel 5 programme.") }
         let base = "https://corona.channel5.com/shows/"+id
@@ -86,15 +87,27 @@ struct Channel5CatalogueAPI {
         value.singleEpisode = value.singleEpisode || original.singleEpisode
         let seasons = Self.seasons(try JSONSerialization.jsonObject(with:b) as? [String:Any] ?? [:], standalone:value.singleEpisode)
         let resolvedShow = value
+        @Sendable func load(_ season: String?) async throws -> [CatalogueEpisode] {
+            let url = try Self.episodesURL(showID:id,season:season), data: Data
+            // One series failing would lose them all, so it gets a second try.
+            do { data = try await fetch(url) } catch { try Task.checkCancellation(); data = try await fetch(url) }
+            let rows = (try JSONSerialization.jsonObject(with:data) as? [String:Any])?["episodes"] as? [[String:Any]] ?? []
+            return rows.compactMap { Self.episode($0,show:resolvedShow,season:season ?? "",now:now) }
+        }
+        func number(_ season: String?) -> Int { season.flatMap { Int($0) } ?? 0 }
+        var first: (Int,[CatalogueEpisode])?
+        if let partial, seasons.count > 1, let index = seasons.indices.max(by: { number(seasons[$0]) < number(seasons[$1]) }) {
+            let episodes = try await load(seasons[index])
+            first = (index,episodes)
+            var early = resolvedShow; early.episodes = episodes; early.expectedEpisodes = episodes.count
+            if !episodes.isEmpty { await partial(early) }
+        }
+        let loaded = first
         let batches = try await withThrowingTaskGroup(of:(Int,[CatalogueEpisode]).self) { group in
-            for (index,season) in seasons.enumerated() {
-                group.addTask {
-                    let data = try await fetch(Self.episodesURL(showID:id,season:season))
-                    let rows = (try JSONSerialization.jsonObject(with:data) as? [String:Any])?["episodes"] as? [[String:Any]] ?? []
-                    return (index,rows.compactMap { Self.episode($0,show:resolvedShow,season:season ?? "",now:now) })
-                }
+            for (index,season) in seasons.enumerated() where index != loaded?.0 {
+                group.addTask { (index,try await load(season)) }
             }
-            var result = [(Int,[CatalogueEpisode])]()
+            var result = loaded.map { [$0] } ?? []
             for try await batch in group { result.append(batch) }
             return result.sorted { $0.0 < $1.0 }.flatMap { $0.1 }
         }

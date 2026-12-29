@@ -96,8 +96,8 @@ struct ChannelGuideView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if !loaded { Text("Getting schedules…").foregroundStyle(.secondary) }
-            else if rows.isEmpty && additionalStreams.isEmpty { Text("No schedules are available at the moment.").foregroundStyle(.secondary) }
+            if !loaded { Text("Getting schedules…").font(.tellyBody).foregroundStyle(.secondary) }
+            else if rows.isEmpty && additionalStreams.isEmpty { Text("No schedules are available at the moment.").font(.tellyBody).foregroundStyle(.secondary) }
             else {
                 // Half-minute ticks keep the "now" line and the on-air highlight current.
                 TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -190,32 +190,32 @@ struct ChannelGuideView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let focused {
                 Text(focused.entry.subtitle.isEmpty ? focused.entry.title : "\(focused.entry.title) — \(focused.entry.subtitle)")
-                    .font(.system(size: 34, weight: .bold)).lineLimit(1)
+                    .font(.system(size: 34, weight: .semibold)).lineLimit(1)
                 HStack(spacing: 18) {
                     Text((Calendar.current.isDateInToday(focused.entry.start) ? "" : Self.dayName(focused.entry.start, now: now) + " ") + ChannelGuide.times(focused.entry))
                         .font(.system(size: 25, weight: .medium).monospaced())
                     Text(focused.channel.title).font(.system(size: 25)).foregroundStyle(.secondary)
-                    if focused.entry.isOnAir(at: now) { Text("On now").font(.system(size: 25, weight: .semibold)).foregroundStyle(TellyColour.blue) }
-                    else if focused.entry.onDemand { Text(focused.entry.isPast(at: now) ? "Shown earlier · available on demand" : "Available on demand").font(.system(size: 25, weight: .semibold)).foregroundStyle(TellyColour.green) }
-                    else if focused.entry.isPast(at: now), focused.entry.catchUp != nil { Text("Shown earlier · look up on ITVX").font(.system(size: 25, weight: .semibold)).foregroundStyle(TellyColour.green) }
-                    else if focused.entry.isPast(at: now) { Text("Shown earlier · not available").font(.system(size: 25, weight: .semibold)).foregroundStyle(.secondary) }
+                    if focused.entry.isOnAir(at: now) { Text("On now").font(.tellyPill).foregroundStyle(TellyColour.blue) }
+                    else if focused.entry.onDemand { Text(focused.entry.isPast(at: now) ? "Shown earlier · available on demand" : "Available on demand").font(.tellyPill).foregroundStyle(TellyColour.green) }
+                    else if focused.entry.isPast(at: now), focused.entry.catchUp != nil { Text("Shown earlier · look up on ITVX").font(.tellyPill).foregroundStyle(TellyColour.green) }
+                    else if focused.entry.isPast(at: now) { Text("Shown earlier · not available").font(.tellyPill).foregroundStyle(.secondary) }
                 }
                 Text(focused.entry.synopsis).font(.system(size: 25)).foregroundStyle(.secondary).lineLimit(2)
             } else if let channel = focusedHold {
-                Text(channel.current?.title ?? channel.title).font(.system(size: 34, weight: .bold)).lineLimit(1)
+                Text(channel.current?.title ?? channel.title).font(.system(size: 34, weight: .semibold)).lineLimit(1)
                 HStack(spacing: 18) {
                     if let current = channel.current, let start = current.start {
                         Text("\(ChannelGuide.clock(start)) – \(ChannelGuide.clock(current.end))").font(.system(size: 25, weight: .medium).monospaced())
                     }
                     Text(channel.title).font(.system(size: 25)).foregroundStyle(.secondary)
-                    if channel.current != nil { Text("On now").font(.system(size: 25, weight: .semibold)).foregroundStyle(TellyColour.blue) }
+                    if channel.current != nil { Text("On now").font(.tellyPill).foregroundStyle(TellyColour.blue) }
                 }
                 Text("This channel doesn't publish a schedule for this time. Select to watch it live.").font(.system(size: 25)).foregroundStyle(.secondary).lineLimit(2)
             } else if let stream = focusedStream {
-                Text(stream.title).font(.system(size: 34, weight: .bold)).lineLimit(1)
+                Text(stream.title).font(.system(size: 34, weight: .semibold)).lineLimit(1)
                 Text(Self.streamDescription(stream)).font(.system(size: 25)).foregroundStyle(.secondary).lineLimit(2)
             } else {
-                Text("Channel guide").font(.system(size: 34, weight: .bold))
+                Text("Channel guide").font(.system(size: 34, weight: .semibold))
                 Text("Select a programme that is on now to watch it live. Move left for earlier programmes you can still watch, right for what is on later.")
                     .font(.system(size: 25)).foregroundStyle(.secondary).lineLimit(2)
             }
@@ -412,7 +412,7 @@ struct ChannelGuideView: View {
         }
     }
     private func channelName(_ title: String) -> some View {
-        Text(title).font(.system(size: 26, weight: .bold)).lineLimit(2)
+        Text(title).font(.system(size: 26, weight: .semibold)).lineLimit(2)
             .padding(.horizontal, 18).frame(width: channelWidth, height: rowHeight, alignment: .leading)
             .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
     }
@@ -460,7 +460,7 @@ struct ChannelGuideView: View {
     private func holdingCell(_ channel: LiveChannel, width: CGFloat, reachable: Bool) -> some View {
         Button { playLive(channel) } label: {
             VStack(alignment: .leading, spacing: 3) {
-                Text(channel.current?.title ?? channel.title).font(.system(size: 24, weight: .semibold)).lineLimit(1)
+                Text(channel.current?.title ?? channel.title).font(.system(size: 24, weight: .medium)).lineLimit(1)
                 Text(channel.current == nil ? "No listings for this time" : "On now · no further listings").font(.system(size: 19)).opacity(0.7).lineLimit(1)
                 Text("Select to watch live").font(.system(size: 18, weight: .medium)).opacity(0.75).lineLimit(1)
             }.padding(.horizontal, 14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -474,7 +474,7 @@ struct ChannelGuideView: View {
     private func streamCell(_ stream: AdditionalLiveStream, width: CGFloat, reachable: Bool) -> some View {
         Button { cancelOpening(); playStream(stream) } label: {
             VStack(alignment: .leading, spacing: 3) {
-                Text(stream.title).font(.system(size: 24, weight: .semibold)).lineLimit(1)
+                Text(stream.title).font(.system(size: 24, weight: .medium)).lineLimit(1)
                 Text(stream.id == "uk_bbc_stream_041" ? "Ultra HD events when on air" : "Live events and extra coverage when on air")
                     .font(.system(size: 19)).opacity(0.7).lineLimit(1)
                 Text("Select to watch").font(.system(size: 18, weight: .medium)).opacity(0.75).lineLimit(1)
@@ -520,7 +520,7 @@ private struct GuideCellLabel: View {
             if roomy {
                 HStack(spacing: 6) {
                     if continues { Image(systemName: "chevron.left").font(.system(size: 18, weight: .bold)).opacity(0.6).accessibilityHidden(true) }
-                    Text(entry.title).font(.system(size: 24, weight: .semibold)).lineLimit(1)
+                    Text(entry.title).font(.system(size: 24, weight: .medium)).lineLimit(1)
                 }
                 if !entry.subtitle.isEmpty { Text(entry.subtitle).font(.system(size: 19)).opacity(0.7).lineLimit(1) }
                 HStack(spacing: 8) {
@@ -542,7 +542,7 @@ private struct GuideDayLabel<Label: View>: View {
     let selected: Bool
     @Environment(\.isFocused) private var focused
     var body: some View {
-        label.font(.system(size: 22, weight: .semibold)).lineLimit(1).fixedSize()
+        label.font(.system(size: 22, weight: .medium)).lineLimit(1).fixedSize()
             .foregroundStyle(focused ? Color.black : Color.white.opacity(selected ? 1 : 0.6))
             .padding(.horizontal, 14).padding(.vertical, 6)
             .background(focused ? Color.white : Color.clear, in: Capsule())
@@ -604,16 +604,16 @@ private struct GuideEntryDetail: View {
     private var past: Bool { selection.entry.isPast(at: Date()) }
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
-            Text(selection.entry.title).font(.largeTitle).bold()
-            if !selection.entry.subtitle.isEmpty { Text(selection.entry.subtitle).font(.title2) }
+            Text(selection.entry.title).font(.tellyTitle)
+            if !selection.entry.subtitle.isEmpty { Text(selection.entry.subtitle).font(.tellySubheading) }
             HStack(spacing: 18) {
-                Text(ChannelGuide.times(selection.entry)).font(.title3.monospaced())
-                Text(selection.channel.title).font(.title3).foregroundStyle(.secondary)
-                if past { Text("Shown earlier").font(.callout).foregroundStyle(.secondary) }
-                if selection.entry.isRepeat { Text("Repeat").font(.callout).foregroundStyle(.secondary) }
+                Text(ChannelGuide.times(selection.entry)).font(.tellyBody.monospaced())
+                Text(selection.channel.title).font(.tellyBody).foregroundStyle(.secondary)
+                if past { Text("Shown earlier").font(.tellyBody).foregroundStyle(.secondary) }
+                if selection.entry.isRepeat { Text("Repeat").font(.tellyBody).foregroundStyle(.secondary) }
             }
-            if !selection.entry.synopsis.isEmpty { Text(selection.entry.synopsis).font(.title3) }
-            if let error { Text(error).foregroundStyle(.orange).font(.callout) }
+            if !selection.entry.synopsis.isEmpty { Text(selection.entry.synopsis).font(.tellyBody).lineSpacing(4) }
+            if let error { Text(error).foregroundStyle(.orange).font(.tellyBody) }
             HStack(spacing: 24) {
                 // Earlier programmes, repeats and box-set episodes are on iPlayer/Channel 4 already; ITV's are looked
                 // up on ITVX when asked for.

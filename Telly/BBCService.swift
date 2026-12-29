@@ -19,6 +19,7 @@ struct Programme: Identifiable, Codable, Hashable {
     var premium: Bool? = nil
     var firstBroadcast: String? = nil
     var firstBroadcastDateTime: String? = nil
+    var productionYear: Int? = nil
 }
 struct UFairPlayConfig {
     let licence: URL
@@ -61,6 +62,19 @@ struct Variant {
     var codecs: String? = nil
     var videoRange: String? = nil
 }
+/// A connection kept open from before a network change can hang rather than fail, and would hold a page up for
+/// the whole of a request's time limit. The first try is therefore short, and the second gets the full time.
+enum CatalogueFetch {
+    static func data(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        var first = request
+        first.timeoutInterval = min(8, request.timeoutInterval)
+        do { return try await URLSession.shared.data(for: first) }
+        catch let error as URLError where error.code == .timedOut || error.code == .networkConnectionLost {
+            try Task.checkCancellation()
+            return try await URLSession.shared.data(for: request)
+        }
+    }
+}
 struct BBCService {
     static func pid(_ input: String) throws -> String {
         let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -80,7 +94,7 @@ struct BBCService {
         try Task.checkCancellation()
         var req = URLRequest(url: url)
         req.timeoutInterval = 20
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await CatalogueFetch.data(req)
         guard let http = response as? HTTPURLResponse else { throw BBCError.message("No response from BBC.") }
         guard (200..<300).contains(http.statusCode) else {
             throw BBCError.message("The service returned HTTP \(http.statusCode). The programme may be unavailable or access may be restricted.")

@@ -40,15 +40,48 @@ struct EpisodeProgress: Codable, Equatable {
     }
 }
 
+/// Which programmes list their newest episode first: one choice for the whole Apple TV. Soaps and programmes grouped
+/// by year always do.
+struct EpisodeOrder: Equatable {
+    enum Newest: String, CaseIterable { case long, all, off }
+    static let newestKey = "newestEpisodesFirst", longKey = "longSeriesEpisodes"
+    static let lengths = [10, 15, 20, 30]
+    var newest = Newest.long
+    /// How many episodes make a series long: reaching the newest of that many takes too much scrolling.
+    var long = 15
+    static func saved(in defaults: UserDefaults = .standard) -> EpisodeOrder {
+        var order = EpisodeOrder()
+        if let newest = defaults.string(forKey: newestKey).flatMap(Newest.init(rawValue:)) { order.newest = newest }
+        let long = defaults.integer(forKey: longKey)
+        if lengths.contains(long) { order.long = long }
+        return order
+    }
+}
+
 enum EpisodeSequence {
+    /// Kept, as building an expression costs far more than using it and a soap has a thousand episodes.
+    private static let expressions = NSCache<NSString, NSRegularExpression>()
+    private static func expression(_ pattern: String) -> NSRegularExpression? {
+        if let known = expressions.object(forKey: pattern as NSString) { return known }
+        guard let made = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return nil }
+        expressions.setObject(made, forKey: pattern as NSString)
+        return made
+    }
     private static func number(_ text: String, pattern: String) -> Int? {
-        guard let expression = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+        guard let expression = expression(pattern),
               let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let range = Range(match.range(at: 1), in: text) else { return nil }
         return Int(text[range])
     }
     private static func season(_ episode: CatalogueEpisode) -> Int? {
-        number(episode.seriesTitle + " " + episode.subtitle, pattern: "\\b(?:series|season)\\s+(\\d+)\\b")
+        number(episode.seriesTitle + " " + episode.subtitle, pattern: "\\b(?:series|season)\\s+(\\d+)\\b") ??
+            // Mastermind and Gardeners' World keep years of series in one list, labelled "2021/22: Episode 1".
+            number(episode.subtitle, pattern: "^\\s*((?:19|20)\\d\\d)(?:\\s*[/–-]\\s*(?:\\d{4}|\\d\\d))?\\s*:")
+    }
+    /// "Compilations 2026: Episode 1" numbers from one again, so such extras are kept together, after the series.
+    private static func extra(_ episode: CatalogueEpisode) -> String {
+        guard let range = episode.subtitle.range(of: #"^[^:·]*\b(?:compilations|specials)\b[^:·]*(?=:)"#, options: [.regularExpression, .caseInsensitive]) else { return "" }
+        return String(episode.subtitle[range])
     }
     private static func position(_ episode: CatalogueEpisode) -> Int? {
         if let value = episode.parentPosition, value > 0 { return value }
@@ -70,48 +103,168 @@ enum EpisodeSequence {
         // Compute keys once: large daily-programme archives otherwise repeatedly
         // parse the same dates and episode numbers during every sort comparison.
         episodes.enumerated().map { index,episode in
-            (episode,index,season(episode) ?? Int.max,position(episode) ?? Int.max,date(episode) ?? .distantFuture)
+            (episode,index,season(episode) ?? Int.max,extra(episode),position(episode) ?? Int.max,date(episode) ?? .distantFuture)
         }.sorted { a,b in
             if a.2 != b.2 { return a.2 < b.2 }
             if a.3 != b.3 { return a.3 < b.3 }
             if a.4 != b.4 { return a.4 < b.4 }
+            if a.5 != b.5 { return a.5 < b.5 }
             return a.1 < b.1
         }.map { $0.0 }
     }
+    private static func rank(_ group: CatalogueSeries) -> Int? {
+        number(group.title,pattern:#"\b(?:series|season)\s+(\d+)\b"#) ??
+            number(group.title,pattern:#"\b((?:19|20)\d{2})\b"#) ?? group.episodes.first.flatMap(season)
+    }
+    /// When a run named after its story ("Becoming Mrs Hayward") began: with no number, only its date can place it.
+    /// Nil for numbered series, and for extras such as Specials, which stay where they are.
+    private static func namedRunStart(_ group: CatalogueSeries) -> Date? {
+        let extras = #"\b(?:specials?|compilations?|episodes|extras?|best of|favourite|highlights|reunion|movie|trailer|behind the scenes)\b"#
+        guard rank(group) == nil, group.title.range(of: extras, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        return group.episodes.compactMap(date).min()
+    }
     static func orderedSeries(_ series: [CatalogueSeries]) -> [CatalogueSeries] {
-        series.enumerated().sorted { left, right in
+        var result = series.enumerated().sorted { left, right in
             if let a = left.element.episodes.first.flatMap(season), let b = right.element.episodes.first.flatMap(season), a != b { return a < b }
             return left.offset < right.offset
         }.map(\.element)
+        guard result.contains(where: { group in rank(group) != nil && group.episodes.contains(where: { date($0) != nil }) }) else { return result }
+        let runs = result.compactMap { group in namedRunStart(group).map { (group: group, start: $0) } }.sorted { $0.start < $1.start }
+        result.removeAll { group in runs.contains { $0.group.id == group.id } }
+        // Each named run follows the last series that had begun by then.
+        for run in runs {
+            let earlier = result.lastIndex(where: { group in
+                guard rank(group) != nil || namedRunStart(group) != nil, let start = group.episodes.compactMap(date).min() else { return false }
+                return start <= run.start
+            })
+            let index = earlier.map { $0 + 1 } ?? result.firstIndex(where: { rank($0) != nil }) ?? result.endIndex
+            result.insert(run.group, at: index)
+        }
+        return result
     }
-    /// There is no universal soap flag across providers. Prefer genre metadata,
-    /// retaining a small fallback for familiar soaps when a provider omits it.
-    static func newestFirst(_ show: CatalogueShow) -> Bool {
-        if show.categories.contains(where: { $0.localizedCaseInsensitiveContains("soap") }) { return true }
+    /// There is no universal soap flag across providers. Prefer genre metadata, retaining a small fallback for
+    /// familiar soaps when a provider omits it. The genre must match exactly: the BBC files all drama under
+    /// "drama-and-soaps". Soaps list their newest episode first, and their dates rank above episode numbers, which can
+    /// start again.
+    static func isSoap(_ show: CatalogueShow) -> Bool {
+        if show.categories.contains(where: { ["soap", "soaps"].contains($0.lowercased()) }) { return true }
         let names = ["eastenders","coronation street","emmerdale","hollyoaks","home and away","neighbours"]
         return names.contains(show.title.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())
     }
-    static func displayed(_ episodes: [CatalogueEpisode], in show: CatalogueShow) -> [CatalogueEpisode] {
-        guard newestFirst(show) else { return ordered(episodes) }
-        // Dates take precedence for daily programmes whose episode numbers reset.
-        return episodes.enumerated().map { index,episode in
-            (episode,index,date(episode),position(episode))
-        }.sorted { a,b in
-            if let da = a.2, let db = b.2, da != db { return da > db }
-            if a.2 != nil && b.2 == nil { return true }
-            if a.2 == nil && b.2 != nil { return false }
-            if let pa = a.3, let pb = b.3, pa != pb { return pa > pb }
-            if a.3 != nil && b.3 == nil { return true }
-            if a.3 == nil && b.3 != nil { return false }
-            return a.1 < b.1
-        }.map { $0.0 }
+    /// The day an episode was first shown. The BBC can have one before its showing, and then its release counts.
+    private static func firstShown(_ episode: CatalogueEpisode, now: Date) -> Date? {
+        guard let shown = AirDate.date(episode.programme) else { return nil }
+        return shown > now ? CategorySorting.date(episode.broadcastDate) ?? shown : shown
+    }
+    /// The same episodes grouped by the year they were first shown, newest first, for programmes that the
+    /// broadcaster's own grouping doesn't put in order. Nil when it does, or when the dates aren't known. Two kinds:
+    /// a long run in one list with no series (Panorama, Question Time), and series whose numbers don't follow the
+    /// dates (Channel 4 numbers some by how they were made: Series 6 of 24 Hours in Police Custody was shown before
+    /// Series 3).
+    static func byYear(_ show: CatalogueShow, now: Date = Date()) -> [CatalogueSeries]? {
+        guard !show.singleEpisode, show.episodes.count >= 3 else { return nil }
+        let day: TimeInterval = 86400
+        let shown = Dictionary(show.episodes.compactMap { episode in firstShown(episode, now: now).map { (episode.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        guard shown.count * 10 >= show.episodes.count * 9 else { return nil }
+        let groups = show.series
+        func seriesNumber(_ group: CatalogueSeries) -> Int? { number(group.title, pattern: "\\b(?:series|season)\\s+(\\d+)\\b") }
+        var misnumbered = false
+        if groups.count == 1 {
+            guard shown.count >= 20, seriesNumber(groups[0]) == nil, let first = shown.values.min(), let last = shown.values.max() else { return nil }
+            // A box set can be as long, but its episodes are numbered and come out within a year.
+            let span = last.timeIntervalSince(first)
+            let titled = show.episodes.filter { episode in
+                number(episode.subtitle.components(separatedBy: ": ").last ?? "", pattern: "^\\s*(?:episode\\s+)?(\\d+)(?:[.:]\\s*|\\s+|$)") == nil
+            }.count
+            guard span > 365 * day || (span > 90 * day && titled * 2 > show.episodes.count) else { return nil }
+        } else {
+            var starts = [Int: Date]()
+            for group in groups {
+                guard let series = seriesNumber(group), let start = group.episodes.compactMap({ shown[$0.id] }).min() else { continue }
+                starts[series] = min(start, starts[series] ?? start)
+            }
+            // Episodes first shown long after a later series had begun. A few are specials or leftovers.
+            var late = 0
+            for group in groups {
+                guard let series = seriesNumber(group), let following = starts.filter({ $0.key > series }).values.min() else { continue }
+                late += group.episodes.filter { shown[$0.id].map { $0.timeIntervalSince(following) > 180 * day } == true }.count
+            }
+            guard late >= 3, late * 10 >= shown.count else { return nil }
+            misnumbered = true
+        }
+        func moved(_ episode: CatalogueEpisode, to title: String, id: String) -> CatalogueEpisode {
+            var subtitle = episode.subtitle
+            // Under a year, numbers that belong to the series left behind would only look out of order.
+            if misnumbered, let prefix = subtitle.range(of: "^Episode \\d+ · ", options: .regularExpression) { subtitle.removeSubrange(prefix) }
+            return CatalogueEpisode(programme: episode.programme, subtitle: subtitle, duration: episode.duration, sliceID: id, seriesTitle: title,
+                                    parentPosition: episode.parentPosition, broadcastDate: shown[episode.id].map(AirDate.calendarDay))
+        }
+        let years = Dictionary(grouping: show.episodes.filter { shown[$0.id] != nil }, by: { String(AirDate.day(shown[$0.id]!).suffix(4)) })
+        var result = years.keys.sorted(by: >).map { year in
+            CatalogueSeries(id: "year-" + year, title: year, episodes: years[year]!.map { moved($0, to: year, id: "year-" + year) })
+        }
+        let undated = show.episodes.filter { shown[$0.id] == nil }
+        if !undated.isEmpty { result.append(CatalogueSeries(id: "undated", title: "Other episodes", episodes: undated.map { moved($0, to: "Other episodes", id: "undated") })) }
+        return result
+    }
+    private static func byDate(_ episodes: [CatalogueEpisode]) -> [CatalogueEpisode] {
+        episodes.enumerated().map { index,episode in
+            (episode,index,date(episode) ?? .distantFuture,position(episode) ?? Int.max)
+        }.sorted { a,b in (a.2,a.3,a.1) < (b.2,b.3,b.1) }.map { $0.0 }
+    }
+    /// Which way a programme's episodes are listed.
+    enum Reading {
+        case forward    // first to last
+        case backward   // last to first, for programmes with a long series (see EpisodeOrder); still watched from the first on
+        case newest     // newest first by date, for soaps and programmes grouped by year; plays the newest
+    }
+    /// `series` as the programme page groups them. One long series turns the whole programme round, so that every
+    /// series of it reads the same way.
+    static func reading(_ show: CatalogueShow, series: [CatalogueSeries], byYear: Bool, order: EpisodeOrder = EpisodeOrder()) -> Reading {
+        if byYear || isSoap(show) { return .newest }
+        switch order.newest {
+        case .all: return .backward
+        case .off: return .forward
+        case .long: return series.contains { $0.episodes.count >= order.long } ? .backward : .forward
+        }
+    }
+    static func displayed(_ episodes: [CatalogueEpisode], _ reading: Reading) -> [CatalogueEpisode] {
+        switch reading {
+        case .forward: return ordered(episodes)
+        case .backward:
+            // Compilations, specials and episodes that nothing places aren't the newest, so they stay at the end.
+            let list = ordered(episodes)
+            func placed(_ episode: CatalogueEpisode) -> Bool { extra(episode).isEmpty && (position(episode) != nil || date(episode) != nil) }
+            return Array(list.filter(placed).reversed()) + list.filter { !placed($0) }
+        case .newest:
+            // With no dates at all, their numbers still say.
+            guard episodes.contains(where: { date($0) != nil }) else { return displayed(episodes, .backward) }
+            return Array(byDate(episodes.filter { date($0) != nil }).reversed()) + episodes.filter { date($0) == nil }
+        }
+    }
+    /// The episode a programme page offers to play, from one series in the order it is listed: the newest of a soap
+    /// or a programme grouped by year, otherwise the one after the last watched, otherwise the first not watched,
+    /// otherwise the first. Subscription episodes are passed over while there is anything else.
+    static func toPlay(_ episodes: [CatalogueEpisode], _ reading: Reading, watched: (String) -> Bool) -> CatalogueEpisode? {
+        let free = episodes.filter { $0.programme.premium != true }
+        let list = free.isEmpty ? episodes : free
+        if reading == .newest { return list.first }
+        let story = reading == .backward ? ordered(list) : list
+        return following(story, watched: watched) ?? story.first(where: { !watched($0.id) }) ?? story.first
+    }
+    private static func following(_ story: [CatalogueEpisode], watched: (String) -> Bool) -> CatalogueEpisode? {
+        guard let last = story.lastIndex(where: { watched($0.id) }), last + 1 < story.count else { return nil }
+        return story[last + 1]
+    }
+    /// The episode the row opens at: the one Play offers, except that a long series the viewer isn't part-way
+    /// through opens at its newest, not at the far end.
+    static func rowStart(_ episodes: [CatalogueEpisode], _ reading: Reading, watched: (String) -> Bool) -> CatalogueEpisode? {
+        guard reading == .backward else { return toPlay(episodes, reading, watched: watched) }
+        let free = episodes.filter { $0.programme.premium != true }
+        return following(ordered(free), watched: watched) ?? free.first ?? episodes.first
     }
     static func latestSeries(_ series: [CatalogueSeries]) -> CatalogueSeries? {
-        func rank(_ group: CatalogueSeries) -> Int? {
-            number(group.title,pattern:#"\b(?:series|season)\s+(\d+)\b"#) ??
-                number(group.title,pattern:#"\b((?:19|20)\d{2})\b"#) ?? group.episodes.first.flatMap(season)
-        }
-        return series.enumerated().map { index,group in
+        let best = series.enumerated().map { index,group in
             (group,index,rank(group),group.episodes.compactMap(date).max())
         }.sorted { a,b in
             if let ra = a.2, let rb = b.2, ra != rb { return ra > rb }
@@ -122,11 +275,23 @@ enum EpisodeSequence {
             if a.3 == nil && b.3 != nil { return false }
             return a.1 < b.1
         }.first?.0
+        // A named run that began after the highest-numbered series ended is the newer one.
+        guard let numbered = best, rank(numbered) != nil, let end = numbered.episodes.compactMap(date).max() else { return best }
+        let newer = series.compactMap { group in namedRunStart(group).map { (group: group, start: $0) } }.filter { $0.start > end }
+        return newer.max(by: { $0.start < $1.start })?.group ?? numbered
     }
     static func next(after current: CatalogueEpisode, in show: CatalogueShow) -> CatalogueEpisode? {
+        // Grouped by year, the date alone says what comes next.
+        if let years = byYear(show) {
+            let timeline = byDate(years.flatMap(\.episodes).filter { date($0) != nil })
+            let place = timeline.firstIndex { $0.id == current.id } ??
+                AirDate.date(current.programme).flatMap { shown in timeline.lastIndex { date($0)! <= shown } }
+            guard let place, place + 1 < timeline.count else { return nil }
+            // As the broadcaster has it, rather than relabelled for its year.
+            return show.episodes.first { $0.id == timeline[place + 1].id }
+        }
         let candidates = show.episodes.filter { $0.id != current.id }
-        if newestFirst(show), let released = date(current) {
-            // Browsing is descending; automatic succession must still move forward.
+        if isSoap(show), let released = date(current) {
             // A double bill may share its release timestamp: positions break ties.
             let currentPosition = position(current)
             let dated = candidates.compactMap { episode -> (CatalogueEpisode,Date,Int)? in
@@ -144,18 +309,20 @@ enum EpisodeSequence {
                 // Sort by BBC episode position and explicit series number, rather
                 // than assuming the API is oldest-first (some shows are reversed).
                 let numbered = candidates.compactMap { episode -> (CatalogueEpisode, Int, Int)? in
-                    guard let s = season(episode), let p = position(episode), s > series || (s == series && p > order) else { return nil }
+                    guard let s = season(episode), let p = position(episode),
+                          s > series || (s == series && p > order && extra(episode) == extra(current)) else { return nil }
                     return (episode, s, p)
                 }
-                if let next = numbered.min(by: { ($0.1, $0.2) < ($1.1, $1.2) }) { return next.0 }
+                if let next = numbered.min(by: { ($0.1, extra($0.0), $0.2) < ($1.1, extra($1.0), $1.2) }) { return next.0 }
             } else {
-                let sameSeries = candidates.filter { $0.sliceID == current.sliceID && position($0).map { $0 > order } == true }
+                let sameSeries = candidates.filter { $0.sliceID == current.sliceID && extra($0) == extra(current) && position($0).map { $0 > order } == true }
                 if let next = sameSeries.min(by: { position($0)! < position($1)! }) { return next }
             }
         }
         if let released = date(current) {
+            // A whole run can share one release time, so positions break ties.
             return candidates.filter { date($0).map { $0 > released } == true }
-                .min { date($0)! < date($1)! }
+                .min { (date($0)!, position($0) ?? Int.max) < (date($1)!, position($1) ?? Int.max) }
         }
         // Without ordering metadata, leave the programme available to browse
         // rather than guessing that a reversed API list is chronological.
@@ -166,6 +333,8 @@ enum EpisodeSequence {
 @MainActor final class WatchHistory: ObservableObject {
     @Published private(set) var records: [WatchRecord] = []
     @Published private(set) var warning: String?
+    /// The programme chosen from the Top Shelf, until Continue Watching starts it.
+    @Published var resumeRequest: String?
     private let defaults: UserDefaults
     // Household sync: per-profile storage + sync state
     private static var key: String { "continueWatching-v1-" + ProfileStore.currentID }
@@ -238,6 +407,12 @@ enum EpisodeSequence {
     func resumePosition(for episodeID: String) -> Double {
         guard let record = records.first(where: { $0.episode.id == episodeID }), !record.completed else { return 0 }
         return record.position
+    }
+    /// The episode of this programme that was left part-way, unless it has since been marked watched.
+    func unfinishedEpisode(of showID: String) -> String? {
+        guard let record = records.first(where: { $0.id == showID || $0.show?.id == showID }), !record.completed,
+              episodes[record.episode.id]?.completed != true else { return nil }
+        return record.episode.id
     }
     func update(episode: CatalogueEpisode, show: CatalogueShow?, next: CatalogueEpisode?, position: Double, duration: Double, ended: Bool = false, now: Date = Date()) {
         guard position.isFinite, duration.isFinite, duration > 0, position >= 0, position >= 5 || ended else { return }

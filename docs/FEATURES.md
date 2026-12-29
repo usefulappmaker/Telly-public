@@ -5,10 +5,10 @@
 | Discovery | BBC/ITV/Channel 4/Channel 5/U catalogues; mixed Featured banner; merged genre categories; network headings/badges; landscape programme art and portrait posters where supplied. |
 | Search | Cached title/synopsis search across providers, plus provider search where implemented; native keyboard/iPhone keyboard/dictation where the system supports them. |
 | Library | Local saved programmes, Continue Watching, start over, remove from history and known next episodes. |
-| Episodes | Latest season/year by default; genre/title-based newest-first soaps; chronological episode succession; paged episode lists and continuous category browsing. |
+| Episodes | Programme pages open on the title with Play or Resume; the part-watched series, otherwise the latest season/year, by default; one continuous row of episode cards, first to last, or newest first for genre/title-based soaps and programmes with a series of 15 or more (a choice in Settings → Watching); one press plays, press and hold for more; chronological episode succession; continuous category browsing. |
 | Autoplay | Fifteen seconds after an episode ends; Cancel, Back and Play now; stops on dismissal, backgrounding, errors or an unknown successor; never schedules live streams. |
 | Live | BBC, ITV, Channel 4 and Channel 5; approved Freeview-style order; regional extras; network filters; separate ITV/5 themed sections; programme thumbnails when available. |
-| Top Shelf | Matching ordered native sections and direct launches for all supported live providers, including Channel 5. |
+| Top Shelf | Cards from Continue Watching, Saved and featured programmes, or (Settings → ATV Top Shelf) matching ordered native sections and direct launches for all supported live providers, including Channel 5. |
 | BBC extras | Sixteen BBC One region choices, three BBC Two feeds, RED additional streams, event-dependent Red Button UHD, skip-intro/recap timings and compatible live subtitles. |
 | Playback | AVKit controls, on-demand speed choices, bounded Info panel, guidance/runtime/date where supplied, received-resolution badges and native compatible subtitles. |
 | UHD | Optional on-device TwinVine setup for compatible BBC 4K HLG HDR; cached UHD category in Browse; no UHD claim for the other providers. |

@@ -28,6 +28,7 @@ import SwiftUI
     }
     func boot() async {
         guard !started else { return }; started = true
+        await cache.trim(prefix: "show-", keep: 100)
         #if DEBUG
         if ProcessInfo.processInfo.environment["TELLY_UI_PREVIEW"] != nil { loadUIFixture(); return }
         #endif
@@ -65,8 +66,16 @@ import SwiftUI
     }
     #endif
 
-    func open(_ show: CatalogueShow) async throws -> CatalogueShow {
-        var result = try await resolveShow(show)
+    /// The programme as it was last loaded, so its page can open at once while `open` asks for the latest.
+    func saved(_ show: CatalogueShow) async -> CatalogueShow? {
+        if let loaded = details[show.id] { return loaded }
+        guard let saved = await cache.read(CatalogueShow.self, key: "show-" + show.id), !saved.episodes.isEmpty else { return nil }
+        return saved
+    }
+    /// `partial` may be given the newest series first, by broadcasters that are asked for each series separately.
+    func open(_ show: CatalogueShow, partial: PartialShow? = nil) async throws -> CatalogueShow {
+        var result = try await resolveShow(show, partial: partial)
+        if show.provider != .bbc { try? await cache.write(result, key: "show-" + show.id) }
         result.catalogueDate = CategorySorting.knownDate(result,cached:categoryDates)
         if let date = result.catalogueDate, categoryDates[result.id] != date {
             categoryDates[result.id] = date
@@ -74,7 +83,7 @@ import SwiftUI
         }
         return result
     }
-    private func resolveShow(_ show: CatalogueShow) async throws -> CatalogueShow {
+    private func resolveShow(_ show: CatalogueShow, partial: PartialShow?) async throws -> CatalogueShow {
         #if DEBUG
         if ["itv-programme", "itv-collection"].contains(ProcessInfo.processInfo.environment["TELLY_UI_PREVIEW"] ?? ""), show.provider == .itv,
            let path = show.providerURL?.path, let metadata = itv.cached(path) {
@@ -83,19 +92,30 @@ import SwiftUI
         #endif
         if show.provider == .itv { return try await itv.details(show) }
         if show.provider == .channel4 { return try await channel4.details(show) }
-        if show.provider == .channel5 { return try await channel5.details(show) }
-        if show.provider == .u { return try await u.details(show) }
+        if show.provider == .channel5 { return try await channel5.details(show, partial: partial) }
+        if show.provider == .u { return try await u.details(show, partial: partial) }
         #if DEBUG
         if ProcessInfo.processInfo.environment["TELLY_UI_PREVIEW"] == "programme" { return show }
         #endif
         if let loaded = details[show.id] { programmeOpened?(loaded, show.id); return loaded }
         let old = await cache.read(CatalogueShow.self, key: "show-" + show.id)
         do {
-            let metadata: CatalogueShow
+            let updated: CatalogueShow
             if let episodeID = show.discoveryEpisodeID {
-                metadata = try await discovery.parent(of: Programme(id: episodeID, title: show.title, summary: "", image: nil, version: "", guidance: nil))
-            } else { metadata = try await discovery.show(show.id) }
-            let updated = try await catalogue.details(metadata)
+                updated = try await catalogue.details(discovery.parent(of: Programme(id: episodeID, title: show.title, summary: "", image: nil, version: "", guidance: nil)))
+            } else if show.singleEpisode {
+                updated = try await catalogue.details(discovery.show(show.id))
+            } else {
+                // Asked for together, as each can take a second or so.
+                async let listed = catalogue.details(show)
+                var metadata = try await discovery.show(show.id)
+                if !metadata.singleEpisode || metadata.indexedAt == nil {
+                    let full = try await listed
+                    metadata.episodes = full.episodes; metadata.indexedAt = full.indexedAt; metadata.expectedEpisodes = full.expectedEpisodes
+                    metadata.uhdListed = full.uhdListed; metadata.hdrListed = full.hdrListed; metadata.uhdEpisodeCount = full.uhdEpisodeCount
+                }
+                updated = metadata
+            }
             details[show.id] = updated; recent.removeAll { $0 == show.id }; recent.append(show.id)
             while recent.count > 12 { details.removeValue(forKey: recent.removeFirst()) }
             try? await cache.write(updated, key: "show-" + show.id)

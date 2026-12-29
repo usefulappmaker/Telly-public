@@ -8,6 +8,62 @@ import struct
 import sys
 import zipfile
 
+APP_GROUP = 'group.com.example.Telly'
+GROUPS_KEY = 'com.apple.security.application-groups'
+
+
+def der_strings(data):
+    """Every string in DER entitlements; any other kind of value is refused."""
+    offset = 0
+    while offset < len(data):
+        tag, length = data[offset], data[offset + 1]
+        offset += 2
+        if length & 0x80:
+            width = length & 0x7f
+            length = int.from_bytes(data[offset:offset + width], 'big')
+            offset += width
+        body = data[offset:offset + length]
+        offset += length
+        if len(body) != length:
+            raise ValueError('Truncated DER.')
+        if tag == 0x0c:
+            yield body.decode()
+        elif tag & 0x20:  # constructed: a dictionary, pair or array
+            yield from der_strings(body)
+        elif tag != 0x02:  # the format's version number
+            raise ValueError('Unexpected DER value.')
+
+
+def requests_only_app_group(signature):
+    """True for an ad-hoc code signature whose entitlements are the public App Group and nothing else."""
+    magic, length, count = struct.unpack_from('>III', signature)
+    if magic != 0xfade0cc0 or length > len(signature):
+        return False
+    directory = requested = False
+    for index in range(count):
+        start = struct.unpack_from('>I', signature, 16 + 8 * index)[0]
+        kind, size = struct.unpack_from('>II', signature, start)
+        if size < 8 or start + size > length:
+            return False
+        body = signature[start + 8:start + size]
+        if kind == 0xfade0c02:  # code directory: flags must say ad-hoc
+            if not struct.unpack_from('>I', body, 4)[0] & 2:
+                return False
+            directory = True
+        elif kind == 0xfade7171:  # entitlements, XML
+            if plistlib.loads(body) != {GROUPS_KEY: [APP_GROUP]}:
+                return False
+            requested = True
+        elif kind == 0xfade7172:  # the same entitlements, DER
+            if list(der_strings(body)) != [GROUPS_KEY, APP_GROUP]:
+                return False
+        elif kind == 0xfade0b01:  # CMS wrapper: a certificate signature unless empty
+            if body:
+                return False
+        elif kind != 0xfade0c01:  # requirements
+            return False
+    return directory and requested
+
 
 def inspect(path):
     failures = []
@@ -54,16 +110,24 @@ def inspect(path):
             if struct.unpack_from('<I', data, 4)[0] != 0x0100000c:
                 failures.append('Expected arm64 architecture.')
             offset = 32
+            signatures = []
             for _ in range(struct.unpack_from('<I', data, 16)[0]):
                 command, size = struct.unpack_from('<II', data, offset)
                 if size < 8 or offset + size > len(data):
                     failures.append('Invalid executable load command.')
                     break
                 if command == 0x1d:
-                    failures.append('App or Top Shelf executable still contains a code signature.')
+                    start, length = struct.unpack_from('<II', data, offset + 8)
+                    signatures.append(data[start:start + length])
                 if command == 0x2c and struct.unpack_from('<I', data, offset + 16)[0] != 0:
                     failures.append('Executable is encrypted.')
                 offset += size
+            try:
+                accepted = len(signatures) == 1 and requests_only_app_group(signatures[0])
+            except Exception:  # any malformed signature fails
+                accepted = False
+            if not accepted:
+                failures.append('App or Top Shelf executable must carry only an ad-hoc request for the public App Group.')
         if info.get('CFBundleDisplayName') != 'Telly':
             failures.append('Expected the public Telly display name.')
         schemes = [scheme for kind in info.get('CFBundleURLTypes', []) for scheme in kind.get('CFBundleURLSchemes', [])]
@@ -89,7 +153,7 @@ def main():
         print('FAIL: ' + failure)
     if failures:
         return 1
-    print('PASS: matching public Telly app + Top Shelf; arm64 tvOS; no code signature/profile or detected personal-path/private-key markers. This is not an exhaustive privacy audit.')
+    print('PASS: matching public Telly app + Top Shelf; arm64 tvOS; ad-hoc App Group request only; no certificate/profile or detected personal-path/private-key markers. This is not an exhaustive privacy audit.')
     return 0
 
 

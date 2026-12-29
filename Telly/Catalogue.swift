@@ -10,6 +10,74 @@ struct CatalogueEpisode: Codable, Identifiable, Hashable {
     var parentPosition: Int? = nil
     var broadcastDate: String? = nil
     var id: String { programme.id }
+    /// "Episode 3 · Name" for every broadcaster that supplies a number. A name that already says which episode it
+    /// is ("Episode 3", "Episode 3 - The Verdict", "Series 4 Episode 3") is not numbered a second time.
+    static func label(number: Int?, name: String?) -> String {
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let number, number > 0 else { return name.isEmpty ? "Episode" : name }
+        if name.isEmpty || name.caseInsensitiveCompare("Episode") == .orderedSame { return "Episode \(number)" }
+        // The broadcaster's own "Episode 3 - Name" or "3. Name" takes the same form as the rest.
+        let own = "^(?:episode\\s+\(number)\\s*(?:[:.·–-]\\s*|$)|\(number)\\.\\s+)"
+        if let prefix = name.range(of: own, options: [.regularExpression, .caseInsensitive]) {
+            let rest = name[prefix.upperBound...]
+            return rest.isEmpty ? "Episode \(number)" : "Episode \(number) · \(rest)"
+        }
+        if name.range(of: #"\bepisode\s+\d+\b"#, options: [.regularExpression, .caseInsensitive]) != nil { return name }
+        return "Episode \(number) · \(name)"
+    }
+}
+/// An episode as its card names it, under a button that already names the series: "Episode 5" and "The Story".
+/// A daily programme's badge is its date. Anything not recognised is kept whole as the name, and words in front of
+/// a number are dropped only when the series button says them.
+struct EpisodeLabel: Equatable {
+    let badge: String?
+    let name: String?
+    // "25/12/2026 (Part 2)", "2008: 25/12/2008 - Part 1", "Late News: 27/12/2026"
+    private static let dated = try! NSRegularExpression(pattern: #"^(?:(.+?): )??(\d{1,2})/(\d{1,2})/(\d{4})(?: (?:- )?([^\d\s-].*))?$"#)
+    // "Thu, 24 Dec 2026"
+    private static let worded = try! NSRegularExpression(pattern: #"^(?:(.+?): )??((?:[A-Z][a-z]{2},? )?\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4})$"#)
+    // "Series 2: 5. The Story", "Series 1: Episode 3", "Episode 5 · Name", "Season 17: Shada: Part 6 (Animated)"
+    private static let numbered = try! NSRegularExpression(pattern: #"^(?:(.+?): )??(?:(\d+)\. (.+)|(episode|part) (\d+)(?:(?: ·|:| -| –) (.+)| (\(.+\)))?)$"#, options: .caseInsensitive)
+    private static func groups(_ expression: NSRegularExpression, _ text: String) -> [String?]? {
+        guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        return (0..<match.numberOfRanges).map { index -> String? in
+            guard let range = Range(match.range(at: index), in: text) else { return nil }
+            return String(text[range])
+        }
+    }
+    private static func joined(_ parts: [String?], by separator: String) -> String? {
+        let text = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: separator)
+        return text.isEmpty ? nil : text
+    }
+    /// What the words in front add to the series button.
+    private static func context(_ prefix: String?, _ series: String) -> String? {
+        guard let prefix, prefix != series else { return nil }
+        return prefix.hasPrefix(series + ": ") ? String(prefix.dropFirst(series.count + 2)) : prefix
+    }
+    init(badge: String?, name: String?) { self.badge = badge; self.name = name }
+    init(_ episode: CatalogueEpisode) {
+        let text = episode.subtitle.trimmingCharacters(in: .whitespacesAndNewlines), series = episode.seriesTitle
+        if let part = Self.groups(Self.dated, text), let day = part[2], let month = part[3], let year = part[4],
+           let date = CategorySorting.date("\(year)-\(month)-\(day)") {
+            var rest = part[5]
+            if let words = rest, words.hasPrefix("("), words.hasSuffix(")") { rest = String(words.dropFirst().dropLast()) }
+            let before = Self.context(part[1], series)
+            self.init(badge: AirDate.day(date, short: true), name: Self.joined([before == year ? nil : before, rest], by: ": "))
+        } else if let part = Self.groups(Self.worded, text) {
+            self.init(badge: part[2], name: Self.context(part[1], series))
+        } else if let part = Self.groups(Self.numbered, text) {
+            let before = Self.context(part[1], series)
+            if let number = part[2] {
+                // "3. Episode 3" says it twice.
+                let name = part[3]?.replacingOccurrences(of: "^episode \(number)(?:\\s*[:·–-]\\s*|$)", with: "", options: [.regularExpression, .caseInsensitive])
+                self.init(badge: "Episode " + number, name: Self.joined([before, name], by: ": "))
+            } else {
+                let badge = Self.joined([part[4]?.capitalized, part[5]], by: " ")
+                let name = Self.joined([before, part[6]], by: ": ")
+                self.init(badge: badge, name: Self.joined([name, part[7]], by: " "))
+            }
+        } else { self.init(badge: nil, name: text.isEmpty ? nil : text) }
+    }
 }
 struct CatalogueSeries: Identifiable {
     let id: String
@@ -36,6 +104,9 @@ struct CatalogueShow: Codable, Identifiable, Hashable {
     var portraitImage: URL? = nil
     var premium: Bool? = nil
     var catalogueDate: Date? = nil
+    var productionYear: Int? = nil
+    /// The broadcaster's own note of when the next episode arrives: "Watch new episode from Fri 1 Jan".
+    var nextEpisodeLabel: String? = nil
     var series: [CatalogueSeries] {
         if let numbered = Self.seriesFromSubtitles(episodes) { return numbered }
         var order = [String](), groups = [String: [CatalogueEpisode]]()
@@ -81,6 +152,33 @@ struct CatalogueShow: Codable, Identifiable, Hashable {
         }
         let extra = specials.isEmpty ? [] : [CatalogueSeries(id: "specials", title: "Specials", episodes: specials.map { regrouped($0, "specials", "Specials") })]
         return extra + numbered
+    }
+}
+/// Receives a programme with only some of its series, while the rest are still on their way.
+typealias PartialShow = @Sendable (CatalogueShow) async -> Void
+/// Broadcasters' pictures come in any size asked for; the catalogue asks for 640 wide, enough for a small card.
+enum ArtworkSize {
+    private static func sized(_ url: URL, _ width: Int, _ height: Int) -> URL {
+        let sizes: [(host: String, from: String, to: String)] = [
+            ("ichef.bbci.co.uk", "/ic/640x360/", "/ic/\(width)x\(height)/"),
+            ("ovp.itv.com", "w=640", "w=\(width)"), ("ovp.itv.com", "h=360", "h=\(height)"),
+            ("ic.c4assets.com", "resize=640:360", "resize=\(width):\(height)"),
+            ("api-images.channel5.com", "/640x360.", "/\(width)x\(height)."),
+        ]
+        var text = url.absoluteString
+        for size in sizes where url.host == size.host { text = text.replacingOccurrences(of: size.from, with: size.to) }
+        return URL(string: text) ?? url
+    }
+    /// For the large episode cards and the home screen. Channel 5 takes many seconds over any size it hasn't made before.
+    static func card(_ url: URL) -> URL { url.host == "api-images.channel5.com" ? url : sized(url, 960, 540) }
+    /// To fill the screen. ITV's is also asked for without the title drawn on it.
+    static func screen(_ url: URL) -> URL {
+        let text = sized(url, 1920, 1080).absoluteString
+        switch url.host {
+        case "ovp.itv.com": return URL(string: text.replacingOccurrences(of: "treatment=title", with: "treatment=")) ?? url
+        case "uktv-res.cloudinary.com": return URL(string: text.replacingOccurrences(of: "t_web_30_showcard_horizontal_l_2x_jpg", with: "t_web_30_hero_l_2x_jpg")) ?? url
+        default: return URL(string: text) ?? url
+        }
     }
 }
 struct CataloguePage {
@@ -192,7 +290,9 @@ struct CatalogueAPI {
             episodes: children, indexedAt: single && children.count >= count ? Date() : nil)
         show.uhdListed = children.contains { $0.programme.uhdListed == true } ? true : nil
         show.hdrListed = children.contains { $0.programme.uhdListed == true && $0.programme.hdrListed == true }
-        show.portraitImage = portraitImage(value["images"])
+        // The BBC's listings give most programmes no poster of their own, but their episodes carry one.
+        show.portraitImage = ([value] + (value["initial_children"] as? [[String: Any]] ?? []))
+            .lazy.compactMap { Self.portraitImage($0["images"]) }.first
         show.catalogueDate = CategorySorting.knownDate(show)
         return show
     }
@@ -233,6 +333,52 @@ struct CatalogueAPI {
     }
 }
 
+
+/// When a programme was first shown, as text for cards and programme pages.
+enum AirDate {
+    private static func formatter(_ format: String) -> DateFormatter {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_GB"); f.timeZone = TimeZone(identifier: "Europe/London"); f.dateFormat = format
+        return f
+    }
+    private static let full = formatter("d MMMM yyyy"), abbreviated = formatter("d MMM yyyy"), numeric = formatter("yyyy-MM-dd")
+    static func day(_ date: Date, short: Bool = false) -> String { (short ? abbreviated : full).string(from: date) }
+    /// The UK day alone, in the form the BBC's catalogue dates its episodes.
+    static func calendarDay(_ date: Date) -> String { numeric.string(from: date) + "T00:00:00.000Z" }
+    static func date(_ programme: Programme) -> Date? { yearOnly(programme) == nil ? CategorySorting.date(programme.firstBroadcastDateTime) : nil }
+    /// The BBC sends 1 January where it only knows the year, mostly for films; its label is then just "2021".
+    private static func yearOnly(_ programme: Programme) -> String? {
+        programme.firstBroadcast.flatMap { $0.range(of: #"^\d{4}$"#, options: .regularExpression) != nil ? $0 : nil }
+    }
+    /// For cards: "7 Jan 2024", or a year when that is all that is known.
+    static func short(_ programme: Programme) -> String? {
+        date(programme).map { day($0, short: true) } ?? yearOnly(programme) ?? programme.productionYear.map(String.init)
+    }
+    /// For programme pages, saying what the date is.
+    static func label(_ programme: Programme, now: Date = Date()) -> String? {
+        if let shown = date(programme) { return (shown > now ? "Airs " : "First shown ") + day(shown) }
+        if let year = yearOnly(programme) { return "Released " + year }
+        return programme.productionYear.map { "Made in \($0)" }
+    }
+    /// The newest first-shown date among a programme's available episodes. It is the final episode only when the
+    /// programme has finished for good on that day; a broadcaster may no longer have, or not yet have, the last one.
+    static func latest(_ show: CatalogueShow, finished: Date? = nil, now: Date = Date()) -> String? {
+        let shown = show.episodes.compactMap { episode -> Date? in
+            guard let aired = date(episode.programme) else { return nil }
+            // iPlayer can have an episode before its television showing; until then its release counts. Only BBC ids have no colon.
+            if aired > now, !episode.programme.id.contains(":") { return CategorySorting.date(episode.broadcastDate) }
+            return aired
+        }
+        guard let newest = shown.filter({ $0 <= now }).max() else { return nil }
+        let isFinal = finished.map { abs($0.timeIntervalSince(newest)) < 2 * 86400 } ?? false
+        return (isFinal ? "Final episode " : "Latest episode ") + day(newest)
+    }
+    /// "2011", or "2021–2022" for a series shown across two years.
+    static func years(_ series: CatalogueSeries) -> String? {
+        let years = series.episodes.compactMap { date($0.programme).map { String(day($0).suffix(4)) } }
+        guard let first = years.min(), let last = years.max() else { return nil }
+        return first == last ? first : "\(first)–\(last)"
+    }
+}
 
 /// Persist only genuine broadcast/release dates, never refresh/artwork timestamps
 /// or an episode's availability-window start.

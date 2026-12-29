@@ -9,7 +9,7 @@ struct UCatalogueAPI {
         var request = URLRequest(url: url); request.timeoutInterval = 20
         request.setValue("apple", forHTTPHeaderField: "Platform-Type")
         request.setValue("appletv", forHTTPHeaderField: "Platform-Name")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await CatalogueFetch.data(request)
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               response.url?.host == url.host, data.count < 8_000_000 else {
             throw BBCError.message("U’s catalogue could not be loaded. Please retry.")
@@ -110,8 +110,11 @@ struct UCatalogueAPI {
         let epoch = now.timeIntervalSince1970
         if let start = row["available_start_unix"] as? Double, start > epoch { return nil }
         if let end = row["available_end_unix"] as? Double, end <= epoch { return nil }
-        let number = (row["episode_number"] as? Int).map { "Episode \($0)" } ?? "Episode"
-        let title = (row["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (show.singleEpisode ? show.title : number)
+        let number = row["episode_number"] as? Int
+        let name = (row["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        // Some programmes name every episode after themselves, which adds nothing beside the number.
+        let title = show.singleEpisode ? name ?? show.title
+            : CatalogueEpisode.label(number: number, name: name == show.title && number != nil ? nil : name)
         let minutes = (row["content_duration"] as? Int ?? 0) / 60
         var programme = Programme(id:"u:" + id,title:show.title + " — " + title,
             summary:row["synopsis"] as? String ?? "",image:image(row["image"]) ?? show.image,
@@ -120,9 +123,10 @@ struct UCatalogueAPI {
         programme.durationText = minutes > 0 ? "\(minutes) min" : ""
         return CatalogueEpisode(programme:programme,subtitle:title,duration:programme.durationText ?? "",
             sliceID:stringID(row["series_id"]) ?? "episodes",seriesTitle:series,
-            parentPosition:row["episode_number"] as? Int,broadcastDate:row["available_start"] as? String)
+            parentPosition:number,broadcastDate:row["available_start"] as? String)
     }
-    func details(_ original: CatalogueShow, now: Date = Date()) async throws -> CatalogueShow {
+    /// `partial` gets the newest series as soon as it is in, ahead of the others.
+    func details(_ original: CatalogueShow, now: Date = Date(), partial: PartialShow? = nil) async throws -> CatalogueShow {
         guard original.provider == .u, let url = original.providerURL, url.scheme == "https", url.host == "u.co.uk",
               url.pathComponents.count == 4, Self.validSlug(url.pathComponents[2]) else { throw BBCError.message("Invalid U programme.") }
         let data = try await fetch(Self.url("brand",[URLQueryItem(name:"slug",value:url.pathComponents[2])]))
@@ -132,24 +136,31 @@ struct UCatalogueAPI {
         var updated = original
         let description = root["synopsis_long"] as? String ?? ""
         if !description.isEmpty { updated.summary = description }
+        let base = updated
+        @Sendable func load(_ item: [String:Any]) async throws -> [CatalogueEpisode] {
+            guard let id = Self.stringID(item["id"]) else { throw BBCError.message("U returned an invalid series.") }
+            let raw = try await fetch(Self.url("series",[URLQueryItem(name:"id",value:id)]))
+            guard let series = try JSONSerialization.jsonObject(with:raw) as? [String:Any], Self.stringID(series["id"]) == id,
+                  let parent = series["brand"] as? [String:Any], Self.stringID(parent["id"]).map({ "u:" + $0 }) == original.id,
+                  let rows = series["episodes"] as? [[String:Any]] else { throw BBCError.message("U’s episode list could not be loaded.") }
+            let number = (item["number"] as? String) ?? (item["number"] as? Int).map(String.init) ?? ""
+            let label = number.isEmpty || number == "0" ? "Episodes" : "Series " + number
+            return rows.compactMap { Self.episode($0,show:original,series:label,now:now) }
+        }
+        func number(_ item: [String:Any]) -> Int { (item["number"] as? Int) ?? (item["number"] as? String).flatMap { Int($0) } ?? 0 }
+        var waiting = groups, newest = [CatalogueEpisode]()
+        if let partial, groups.count > 1, let index = groups.indices.max(by: { number(groups[$0]) < number(groups[$1]) }) {
+            newest = try await load(waiting.remove(at:index))
+            var early = base; early.episodes = newest; early.expectedEpisodes = newest.count
+            if !newest.isEmpty { await partial(early) }
+        }
+        let rest = waiting
         let batches = try await withThrowingTaskGroup(of:[CatalogueEpisode].self) { group in
-            var next = 0, result = [CatalogueEpisode]()
-            func enqueue(_ item: [String:Any]) {
-                group.addTask {
-                    guard let id = Self.stringID(item["id"]) else { throw BBCError.message("U returned an invalid series.") }
-                    let raw = try await fetch(Self.url("series",[URLQueryItem(name:"id",value:id)]))
-                    guard let series = try JSONSerialization.jsonObject(with:raw) as? [String:Any], Self.stringID(series["id"]) == id,
-                          let parent = series["brand"] as? [String:Any], Self.stringID(parent["id"]).map({ "u:" + $0 }) == original.id,
-                          let rows = series["episodes"] as? [[String:Any]] else { throw BBCError.message("U’s episode list could not be loaded.") }
-                    let number = (item["number"] as? String) ?? (item["number"] as? Int).map(String.init) ?? ""
-                    let label = number.isEmpty || number == "0" ? "Episodes" : "Series " + number
-                    return rows.compactMap { Self.episode($0,show:original,series:label,now:now) }
-                }
-            }
-            while next < min(4,groups.count) { enqueue(groups[next]); next += 1 }
+            var next = 0, result = newest
+            while next < min(4,rest.count) { let item = rest[next]; group.addTask { try await load(item) }; next += 1 }
             while let episodes = try await group.next() {
                 result += episodes
-                if next < groups.count { enqueue(groups[next]); next += 1 }
+                if next < rest.count { let item = rest[next]; group.addTask { try await load(item) }; next += 1 }
             }
             return result
         }
@@ -169,5 +180,5 @@ struct UCatalogueAPI {
 actor UCatalogueClient {
     private let api = UCatalogueAPI()
     func all() async throws -> [CatalogueShow] { try await api.all() }
-    func details(_ show: CatalogueShow) async throws -> CatalogueShow { try await api.details(show) }
+    func details(_ show: CatalogueShow, partial: PartialShow?) async throws -> CatalogueShow { try await api.details(show, partial: partial) }
 }

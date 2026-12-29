@@ -55,6 +55,10 @@
 		0000000000000000000F0006 /* ChannelGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000F0005 /* ChannelGuide.swift */; };
 		0000000000000000000F0008 /* ChannelGuideView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000F0007 /* ChannelGuideView.swift */; };
 		0000000000000000000F0010 /* FavouriteChannels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000F0009 /* FavouriteChannels.swift */; };
+		A1DA00000000000000000002 /* AirDates.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1DA00000000000000000001 /* AirDates.swift */; };
+		A1DA00000000000000000012 /* NextEpisode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1DA00000000000000000011 /* NextEpisode.swift */; };
+		C7E100000000000000000022 /* EpisodePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E100000000000000000021 /* EpisodePlayer.swift */; };
+		C7E100000000000000000012 /* ProgrammeDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E100000000000000000011 /* ProgrammeDetails.swift */; };
 		0000000000000000000F0012 /* NetworkSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000F0011 /* NetworkSettings.swift */; };
 		A60000000000000000000001 /* UCatalogue.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60000000000000000000000 /* UCatalogue.swift */; };
 		A60000000000000000000003 /* UViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60000000000000000000002 /* UViews.swift */; };
@@ -79,6 +83,14 @@
 		F00000000000000000000002 /* FeaturedCatalogue.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000001 /* FeaturedCatalogue.swift */; };
 		F10000000000000000000006 /* Shared/LiveChannels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* Shared/LiveChannels.swift */; };
 		F10000000000000000000007 /* Shared/LiveChannels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* Shared/LiveChannels.swift */; };
+		CA05E1000000000000000002 /* Shared/TopShelfCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA05E1000000000000000001 /* Shared/TopShelfCards.swift */; };
+		CA05E1000000000000000003 /* Shared/TopShelfCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA05E1000000000000000001 /* Shared/TopShelfCards.swift */; };
+		CA05E1000000000000000005 /* TopShelfFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA05E1000000000000000004 /* TopShelfFeed.swift */; };
+		CA05E1000000000000000009 /* ShelfPosters.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA05E1000000000000000008 /* ShelfPosters.swift */; };
+		CA05E1000000000000000007 /* ShelfSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA05E1000000000000000006 /* ShelfSettings.swift */; };
+		CA05E1000000000000000025 /* ProfileSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA05E1000000000000000024 /* ProfileSettings.swift */; };
+		CA05E1000000000000000023 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA05E1000000000000000022 /* SettingsView.swift */; };
+		CA05E1000000000000000021 /* SettingsParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA05E1000000000000000020 /* SettingsParts.swift */; };
 		F10000000000000000000008 /* ContentProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* ContentProvider.swift */; };
 		F10000000000000000000009 /* TellyTopShelf.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = F10000000000000000000004 /* TellyTopShelf.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -157,6 +169,10 @@
 		0000000000000000000F0005 /* ChannelGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelGuide.swift; sourceTree = "<group>"; };
 		0000000000000000000F0007 /* ChannelGuideView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelGuideView.swift; sourceTree = "<group>"; };
 		0000000000000000000F0009 /* FavouriteChannels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FavouriteChannels.swift; sourceTree = "<group>"; };
+		A1DA00000000000000000001 /* AirDates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirDates.swift; sourceTree = "<group>"; };
+		A1DA00000000000000000011 /* NextEpisode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextEpisode.swift; sourceTree = "<group>"; };
+		C7E100000000000000000021 /* EpisodePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodePlayer.swift; sourceTree = "<group>"; };
+		C7E100000000000000000011 /* ProgrammeDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgrammeDetails.swift; sourceTree = "<group>"; };
 		0000000000000000000F0011 /* NetworkSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkSettings.swift; sourceTree = "<group>"; };
 		A60000000000000000000000 /* UCatalogue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UCatalogue.swift; sourceTree = "<group>"; };
 		A60000000000000000000002 /* UViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UViews.swift; sourceTree = "<group>"; };
@@ -180,6 +196,13 @@
 		C50000000000000000000022 /* ProgrammeArtworkLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgrammeArtworkLoader.swift; sourceTree = "<group>"; };
 		F00000000000000000000001 /* FeaturedCatalogue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeaturedCatalogue.swift; sourceTree = "<group>"; };
 		F10000000000000000000001 /* Shared/LiveChannels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/LiveChannels.swift; sourceTree = "<group>"; };
+		CA05E1000000000000000001 /* Shared/TopShelfCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/TopShelfCards.swift; sourceTree = "<group>"; };
+		CA05E1000000000000000004 /* TopShelfFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopShelfFeed.swift; sourceTree = "<group>"; };
+		CA05E1000000000000000008 /* ShelfPosters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfPosters.swift; sourceTree = "<group>"; };
+		CA05E1000000000000000006 /* ShelfSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfSettings.swift; sourceTree = "<group>"; };
+		CA05E1000000000000000024 /* ProfileSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileSettings.swift; sourceTree = "<group>"; };
+		CA05E1000000000000000022 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		CA05E1000000000000000020 /* SettingsParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsParts.swift; sourceTree = "<group>"; };
 		F10000000000000000000002 /* ContentProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentProvider.swift; sourceTree = "<group>"; };
 		F10000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F10000000000000000000004 /* TellyTopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = TellyTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -208,6 +231,7 @@
 			children = (
 				000000000000000000000003 /* Telly */,
 				F10000000000000000000001 /* Shared/LiveChannels.swift */,
+				CA05E1000000000000000001 /* Shared/TopShelfCards.swift */,
 				F10000000000000000000005 /* TopShelf */,
 				000000000000000000000004 /* Products */,
 			);
@@ -237,7 +261,17 @@
 				0000000000000000000F0007 /* ChannelGuideView.swift */,
 				0000000000000000000F0005 /* ChannelGuide.swift */,
 				0000000000000000000F0009 /* FavouriteChannels.swift */,
+				A1DA00000000000000000001 /* AirDates.swift */,
+				A1DA00000000000000000011 /* NextEpisode.swift */,
+				C7E100000000000000000021 /* EpisodePlayer.swift */,
+				C7E100000000000000000011 /* ProgrammeDetails.swift */,
 				0000000000000000000F0011 /* NetworkSettings.swift */,
+				CA05E1000000000000000004 /* TopShelfFeed.swift */,
+				CA05E1000000000000000006 /* ShelfSettings.swift */,
+				CA05E1000000000000000024 /* ProfileSettings.swift */,
+				CA05E1000000000000000022 /* SettingsView.swift */,
+				CA05E1000000000000000020 /* SettingsParts.swift */,
+				CA05E1000000000000000008 /* ShelfPosters.swift */,
 				0000000000000000000F0003 /* ProfilesUI.swift */,
 				0000000000000000000F0001 /* Profiles.swift */,
 				0000000000000000000001A1 /* PlaybackExtras.swift */,
@@ -420,6 +454,10 @@
 				0000000000000000000F0008 /* ChannelGuideView.swift in Sources */,
 				0000000000000000000F0006 /* ChannelGuide.swift in Sources */,
 				0000000000000000000F0010 /* FavouriteChannels.swift in Sources */,
+				A1DA00000000000000000002 /* AirDates.swift in Sources */,
+				A1DA00000000000000000012 /* NextEpisode.swift in Sources */,
+				C7E100000000000000000022 /* EpisodePlayer.swift in Sources */,
+				C7E100000000000000000012 /* ProgrammeDetails.swift in Sources */,
 				0000000000000000000F0012 /* NetworkSettings.swift in Sources */,
 				0000000000000000000F0004 /* ProfilesUI.swift in Sources */,
 				0000000000000000000F0002 /* Profiles.swift in Sources */,
@@ -459,6 +497,13 @@
 				C40000000000000000000005 /* Channel4Views.swift in Sources */,
 				000000000000000000000353 /* UnifiedCategoryViews.swift in Sources */,
 				F10000000000000000000006 /* Shared/LiveChannels.swift in Sources */,
+				CA05E1000000000000000002 /* Shared/TopShelfCards.swift in Sources */,
+				CA05E1000000000000000005 /* TopShelfFeed.swift in Sources */,
+				CA05E1000000000000000007 /* ShelfSettings.swift in Sources */,
+				CA05E1000000000000000025 /* ProfileSettings.swift in Sources */,
+				CA05E1000000000000000023 /* SettingsView.swift in Sources */,
+				CA05E1000000000000000021 /* SettingsParts.swift in Sources */,
+				CA05E1000000000000000009 /* ShelfPosters.swift in Sources */,
 				00000000000000000000034B /* ContinuousCatalogueStore.swift in Sources */,
 				000000000000000000000341 /* LiveSubtitles.swift in Sources */,
 				000000000000000000000343 /* LiveDASH.swift in Sources */,
@@ -475,6 +520,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F10000000000000000000007 /* Shared/LiveChannels.swift in Sources */,
+				CA05E1000000000000000003 /* Shared/TopShelfCards.swift in Sources */,
 				F10000000000000000000008 /* ContentProvider.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

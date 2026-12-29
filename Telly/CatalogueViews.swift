@@ -22,9 +22,13 @@ let tellyHeaderHeight: CGFloat = 132
 /// and only its owner clears it, so going back to Home restores Home's artwork in either order of events.
 @MainActor final class TellyBackdropModel: ObservableObject {
     @Published private(set) var url: URL?
+    /// Darkened almost out of sight, behind a programme page's episodes.
+    @Published private(set) var dimmed = false
+    /// Also fetch the artwork at the size of the screen; the card-sized one shows until it arrives.
+    @Published private(set) var fullSize = false
     private var owner: UUID?
-    func show(_ url: URL?, by id: UUID) { owner = id; self.url = url }
-    func clear(by id: UUID) { if owner == id { owner = nil; url = nil } }
+    func show(_ url: URL?, dimmed: Bool, fullSize: Bool, by id: UUID) { owner = id; self.url = url; self.dimmed = dimmed; self.fullSize = fullSize }
+    func clear(by id: UUID) { if owner == id { owner = nil; url = nil; dimmed = false; fullSize = false } }
 }
 private struct TellyBackdropKey: EnvironmentKey { static let defaultValue: TellyBackdropModel? = nil }
 extension EnvironmentValues {
@@ -36,9 +40,10 @@ extension EnvironmentValues {
 }
 extension View {
     /// Shows this artwork behind the whole app while the view is on screen.
-    func tellyBackdrop(_ url: URL?, model: TellyBackdropModel?, id: UUID) -> some View {
-        onAppear { model?.show(url, by: id) }
-            .onChange(of: url) { _, value in model?.show(value, by: id) }
+    func tellyBackdrop(_ url: URL?, model: TellyBackdropModel?, id: UUID, dimmed: Bool = false, fullSize: Bool = false) -> some View {
+        onAppear { model?.show(url, dimmed: dimmed, fullSize: fullSize, by: id) }
+            .onChange(of: url) { _, value in model?.show(value, dimmed: dimmed, fullSize: fullSize, by: id) }
+            .onChange(of: dimmed) { _, value in model?.show(url, dimmed: value, fullSize: fullSize, by: id) }
             .onDisappear { model?.clear(by: id) }
     }
 }
@@ -47,13 +52,20 @@ struct HomeView: View {
     @StateObject private var index = CatalogueIndexStore()
     @StateObject private var library = Library()
     @StateObject private var history = WatchHistory()
+    /// Plays what is chosen from Continue Watching.
+    @StateObject private var resume = EpisodePlayer()
     @State private var liveLaunch: LiveLaunch?
     @State private var tab = TellyTab.home
     @State private var navigationRevision = 0
+    /// The tab whose first page is on screen; nil while a programme or category is open over it.
+    @State private var firstPage: String?
+    private var stackID: String { "\(tab.rawValue)-\(navigationRevision)" }
     @FocusState private var focusedTab: TellyTab?
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var profiles = ProfileStore.shared
     @State private var showProfilePicker = ProfileStore.shared.pickerRequired
+    /// A programme chosen from the Top Shelf.
+    @State private var shelfShow: CatalogueShow?
     /// Artwork the current screen wants full-screen behind the top bar (Home's featured programme, a programme page).
     @StateObject private var backdrop = TellyBackdropModel()
     /// Kids profiles see Home, Live and Saved only.
@@ -63,7 +75,7 @@ struct HomeView: View {
         if profiles.profiles.count > 1 {
             Button { profiles.pickerRequired = false; showProfilePicker = true } label: {
                 HStack(spacing: 12) {
-                    Text(String(profiles.currentProfile.name.prefix(1)).uppercased()).font(.system(size: 24, weight: .bold))
+                    Text(String(profiles.currentProfile.name.prefix(1)).uppercased()).font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(.white).frame(width: 50, height: 50).background(Circle().fill(TellyColour.blue))
                     Text(profiles.currentProfile.name)
                 }
@@ -77,6 +89,8 @@ struct HomeView: View {
             HStack(spacing: 6) {
                 ForEach(visibleTabs,id:\.self) { value in
                     TellyTabButton(tab:value,selection:$tab,focus:$focusedTab) {
+                        // Or the new tab would open with the programme chosen from the Top Shelf still over it.
+                        shelfShow = nil
                         // Re-selecting a root tab also discards nested view-based destinations.
                         if value == tab && (value == .home || value == .browse) { navigationRevision &+= 1 }
                         tab = value
@@ -88,24 +102,40 @@ struct HomeView: View {
         }.focusSection()
         .padding(.horizontal, 64).padding(.top, 34).frame(height: tellyHeaderHeight, alignment: .top)
     }
+    /// Back from any other tab. A second Back, from Home, leaves Telly.
+    private func goHome() {
+        shelfShow = nil
+        if tab == .home { navigationRevision &+= 1 }
+        tab = .home; focusedTab = .home
+    }
     var body: some View {
-        ZStack(alignment: .top) {
+        let stack = stackID   // a page that is going away must still know its own name
+        return ZStack(alignment: .top) {
             TellyBackdrop()
-            if let url = backdrop.url { HomeHeroBackdrop(url: url) }
+            if let url = backdrop.url { HomeHeroBackdrop(url: url, fullSize: backdrop.fullSize) }
+            TellyBackdrop.base.opacity(backdrop.dimmed ? 0.86 : 0).ignoresSafeArea()
+                .animation(.easeOut(duration: 0.3), value: backdrop.dimmed)
             VStack(spacing: 0) {
-            header
+            header.modifier(HeaderBack(player: resume, goHome: tab == .home && firstPage == stackID ? nil : goHome))
             NavigationStack {
+                Group {
                 switch tab {
                 case .home:
-                    if profiles.kidsMode { KidsHomeView(catalogue: catalogue, library: library) }
-                    else { DiscoveryHome(catalogue: catalogue, library: library) }
+                    if profiles.kidsMode { KidsHomeView(catalogue: catalogue, library: library, player: resume) }
+                    else { DiscoveryHome(catalogue: catalogue, library: library, player: resume) }
                 case .browse: BrowseView(catalogue: catalogue, library: library, index: index)
                 case .search: CatalogueSearchView(index: index, catalogue: catalogue, library: library)
                 case .live: LiveView(launch: liveLaunch)
                 case .saved: SavedProgrammes(catalogue: catalogue, library: library)
-                case .settings: SettingsView(catalogue: catalogue)
+                case .settings: SettingsView(catalogue: catalogue, topBarFocused: focusedTab != nil)
                 }
-            }.id("\(tab.rawValue)-\(navigationRevision)")
+                }
+                // Here, inside the stack, so that pages opened from this one keep their own Back.
+                .onExitCommand(perform: tab == .home ? nil : goHome)
+                .onAppear { firstPage = stack }
+                .onDisappear { if firstPage == stack { firstPage = nil } }
+                .navigationDestination(item: $shelfShow) { CatalogueShowView(show: $0, catalogue: catalogue, library: library) }
+            }.id(stack)
             }
         }.environmentObject(history).environment(\.tellyBackdrop, backdrop).tint(Color(white: 0.75)).defaultFocus($focusedTab, .home)
         .onChange(of: profiles.current) { _, _ in if !visibleTabs.contains(tab) { tab = .home } }
@@ -116,10 +146,12 @@ struct HomeView: View {
             }
         }
         .onOpenURL { url in
+            if let link = ShelfLink(url) { openFromShelf(link); return }
             guard let id = LiveChannelLink.channelID(from: url) else { return }
             NotificationCenter.default.post(name: .tellyLaunchLive, object: nil)
-            liveLaunch = LiveLaunch(channelID: id); tab = .live
+            shelfShow = nil; liveLaunch = LiveLaunch(channelID: id); tab = .live
         }
+        .task { await ProgrammeArtworkLoader.shared.trim() }
         .task { await catalogue.itv.refreshHome() }
         .task { await catalogue.channel4.refreshHome() }
         .task { await catalogue.channel5.refresh() }
@@ -128,13 +160,62 @@ struct HomeView: View {
             catalogue.programmeOpened = { show, sourceID in Task { await index.record(show, replacingID: sourceID) } }
             await index.prepare(); await catalogue.boot()
         }
+        // The home screen's posters are made while Telly is open, to be ready when it is left.
+        .task(id: phase) {
+            guard phase == .active else { return }
+            while (try? await Task.sleep(nanoseconds: 5_000_000_000)) != nil {
+                await TopShelfFeed.makePosters(records: history.records, saved: library.saved, kids: profiles.kidsMode)
+            }
+        }
         .task(id: "\(phase)-\(index.refreshRevision)") {
             if phase == .active { await index.maintain() }
+        }
+        // Restarts when something is saved, so it goes to the front; leaving the app ends it and returning resumes it.
+        .task(id: "\(phase)-\(library.saved.map(\.id))-\(library.savedEpisodes.count)") {
+            guard phase == .active else { return }
+            do { try await Task.sleep(nanoseconds: 8_000_000_000) } catch { return }
+            await prepareAirDates()
         }
         #if DEBUG
         .onAppear { if let value = ProcessInfo.processInfo.environment["TELLY_UI_TAB"], let selected = TellyTab.allCases.first(where: { $0.rawValue.lowercased() == value }) { tab = selected } }
         #endif
-        .onChange(of: phase) { _, value in if value == .active { Task { await catalogue.refreshHome() } } }
+        .onChange(of: phase) { _, value in
+            if value == .active { Task { await catalogue.refreshHome() } }
+            else { TopShelfFeed.publish(records: history.records, saved: library.saved, kids: profiles.kidsMode) }
+        }
+    }
+    private func openFromShelf(_ link: ShelfLink) {
+        guard !showProfilePicker else { return }
+        // Return to a fresh Home, closing a player or page left open, and let that finish before opening anything.
+        NotificationCenter.default.post(name: .tellyLaunchLive, object: nil)
+        shelfShow = nil; tab = .home; navigationRevision &+= 1
+        Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            switch link {
+            case .resume(let id): history.resumeRequest = id
+            case .show(let id): shelfShow = TopShelfFeed.show(id)
+            }
+        }
+    }
+    /// Saved programmes, then what each network features, then every programme Telly knows about.
+    private func prepareAirDates() async {
+        let saved = library.saved + library.savedEpisodes.compactMap(\.show)
+        let bbc = catalogue.home.map { $0.features.map(\.show) + $0.rows.flatMap(\.shows) } ?? []
+        let featured = bbc + catalogue.itv.home.flatMap(\.shows) + catalogue.channel4.home + catalogue.channel5.home + catalogue.u.home
+        let everything = index.snapshot.catalogue + catalogue.itv.knownShows + catalogue.channel4.knownShows + catalogue.channel5.knownShows + catalogue.u.knownShows
+        // The guide is a few megabytes, so it is ready before a page asks for it.
+        if !PlaybackActivity.active { _ = await TVGuide.shared.events() }
+        await AirDateService.shared.prepare(saved: saved, then: featured + everything, paused: { await PlaybackActivity.active })
+    }
+}
+/// The top bar is outside the pages, so tvOS would leave Telly on Back even with one open.
+private struct HeaderBack: ViewModifier {
+    let player: EpisodePlayer
+    @ObservedObject private var playback: PlaybackModel
+    let goHome: (() -> Void)?
+    init(player: EpisodePlayer, goHome: (() -> Void)?) { self.player = player; playback = player.playback; self.goHome = goHome }
+    func body(content: Content) -> some View {
+        content.onExitCommand(perform: player.busy ? { player.cancel() } : goHome)
     }
 }
 private struct TellyTabButton: View {
@@ -145,8 +226,8 @@ private struct TellyTabButton: View {
     private var focused: Bool { focus.wrappedValue == tab }
     var body: some View {
         Button(action:action) {
-            HStack(spacing: 10) { Image(systemName: tab.symbol).font(.system(size: 24, weight: .semibold)); Text(tab.rawValue) }
-                .font(.system(size: 27, weight: .semibold))
+            HStack(spacing: 10) { Image(systemName: tab.symbol).font(.system(size: 24, weight: .medium)); Text(tab.rawValue) }
+                .font(.system(size: 27, weight: .medium))
                 .padding(.horizontal, 26).frame(height: 62)
                 .foregroundStyle(focused ? Color.black : selection == tab ? Color.white : Color.white.opacity(0.72))
                 .background { Capsule().fill(focused ? Color.white : selection == tab ? Color.white.opacity(0.16) : Color.clear) }
@@ -160,12 +241,28 @@ private struct TellyTabButton: View {
 private struct TellyTabStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.7 : 1) }
 }
+/// Fades in over the card-sized picture once it has loaded, and shows nothing if it can't.
+private struct FullSizeArtwork: View {
+    let url: URL
+    @State private var bitmap: UIImage?
+    var body: some View {
+        // The clear view gives the picture the size it has to fill.
+        Color.clear.overlay { if let bitmap { Image(uiImage: bitmap).resizable().scaledToFill().transition(.opacity) } }
+            .task(id: url) {
+                bitmap = nil
+                guard let image = try? await ProgrammeArtworkLoader.shared.image(url, maxPixels: 1920), !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.3)) { bitmap = image }
+            }
+    }
+}
 /// The featured programme's artwork, full screen behind the top bar, fading into the background on the left and below.
 private struct HomeHeroBackdrop: View {
     let url: URL?
+    var fullSize = false
     var body: some View {
         GeometryReader { geometry in
             AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+                .overlay { if fullSize, let url { FullSizeArtwork(url: ArtworkSize.screen(url)) } }
                 .frame(width: geometry.size.width, height: geometry.size.height * 0.92).clipped()
                 .overlay {
                     LinearGradient(stops: [.init(color: TellyBackdrop.base.opacity(0.97), location: 0), .init(color: TellyBackdrop.base.opacity(0.85), location: 0.3), .init(color: TellyBackdrop.base.opacity(0.45), location: 0.55), .init(color: .clear, location: 0.8)], startPoint: .leading, endPoint: .trailing)
@@ -189,8 +286,8 @@ private struct TellyHeroButtonSurface<Content: View>: View {
     let pressed: Bool
     @Environment(\.isFocused) private var focused
     var body: some View {
-        content.font(.system(size: 29, weight: .semibold))
-            .padding(.horizontal, 38).frame(height: 80)
+        content.font(.system(size: 25, weight: .medium))
+            .padding(.horizontal, 32).frame(height: 64)
             .foregroundStyle(focused ? Color.black : Color.white)
             .background { RoundedRectangle(cornerRadius: 20, style: .continuous).fill(focused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial)) }
             .scaleEffect(pressed ? 0.98 : focused ? 1.06 : 1)
@@ -204,6 +301,7 @@ private struct BannerRotationKey: Hashable { let index: Int; let count: Int; let
 struct DiscoveryHome: View {
     @ObservedObject var catalogue: CatalogueStore
     @ObservedObject var library: Library
+    let player: EpisodePlayer
     @Environment(\.tellyBackdrop) private var backdrop
     @State private var backdropID = UUID()
     @StateObject private var state = HomeState()
@@ -215,22 +313,26 @@ struct DiscoveryHome: View {
     @FocusState private var bannerFocused: Bool
     @FocusState private var focusedCard: String?
     @State private var visible = false
+    @State private var years = [String: String]()
     private var rotationKey: BannerRotationKey {
         BannerRotationKey(index: state.banner, count: bannerFeatures.count, paused: !visible || bannerFocused || phase != .active)
     }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
-                if let error = catalogue.error { Text(error).foregroundStyle(.orange).font(.callout) }
+                if let error = catalogue.error { Text(error).foregroundStyle(.orange).font(.tellyBody) }
                 if !bannerFeatures.isEmpty {
                     let index = min(state.banner, bannerFeatures.count - 1)
                     let feature = bannerFeatures[index]
                     VStack(alignment: .leading, spacing: 18) {
-                        Text("Featured").font(.system(size: 23, weight: .bold)).tracking(5).textCase(.uppercase).foregroundStyle(TellyColour.blue)
-                        Text(feature.headline).font(.system(size: 76, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.7)
+                        Text("Featured").font(.system(size: 20, weight: .semibold)).tracking(5).textCase(.uppercase).foregroundStyle(TellyColour.blue)
+                        Text(feature.headline).font(.system(size: 60, weight: .bold)).tracking(-0.5).lineLimit(2).minimumScaleFactor(0.7)
                             .shadow(color: .black.opacity(0.5), radius: 12)
-                        HStack(spacing: 14) { ProviderBadge(provider: feature.show.provider, subdued: true) }
-                        Text(feature.synopsis).font(.system(size: 29)).foregroundStyle(.white.opacity(0.86)).lineLimit(2)
+                        HStack(spacing: 14) {
+                            ProviderBadge(provider: feature.show.provider, subdued: true)
+                            if let years = years[feature.show.id] { Text(years).font(.tellyCaption).foregroundStyle(.secondary) }
+                        }
+                        Text(feature.synopsis).font(.tellyBody).lineSpacing(4).foregroundStyle(.white.opacity(0.86)).lineLimit(2)
                             .frame(maxWidth: 1000, alignment: .leading)
                         NavigationLink { CatalogueShowView(show: feature.show, catalogue: catalogue, library: library) } label: {
                             Label("Explore programme", systemImage: "play.fill")
@@ -259,14 +361,21 @@ struct DiscoveryHome: View {
                         }
                     }.frame(maxWidth: .infinity, minHeight: 520, alignment: .bottomLeading)
                     .transaction { $0.animation = nil }   // swap the text at once; only the artwork fades
+                    .task(id: feature.show.id) { if let found = await AirDateService.shared.years(feature.show) { years[feature.show.id] = found } }
                     .padding(.bottom, 40)
                 }
-                ContinueWatchingRow(catalogue: catalogue, library: library)
+                ContinueWatchingRow(catalogue: catalogue, player: player)
                 MixedHomepageRows(catalogue:catalogue,library:library,focus:$focusedCard)
                 if catalogue.home == nil && !catalogue.loading { Button("Retry homepage") { Task { await catalogue.refreshHome() } } }
             }.padding(.horizontal, 80).padding(.vertical, 26)
         }.scrollClipDisabled()
-        .tellyBackdrop(bannerFeatures.isEmpty ? nil : bannerFeatures[min(state.banner, bannerFeatures.count - 1)].image, model: backdrop, id: backdropID)
+        .tellyBackdrop(bannerFeatures.isEmpty ? nil : bannerFeatures[min(state.banner, bannerFeatures.count - 1)].image, model: backdrop, id: backdropID, fullSize: true)
+        // Fetched ahead, so that each banner is sharp from the moment it comes round.
+        .task(id: bannerFeatures.compactMap(\.image)) {
+            for url in bannerFeatures.compactMap(\.image) where !Task.isCancelled {
+                _ = try? await ProgrammeArtworkLoader.shared.image(ArtworkSize.screen(url), maxPixels: 1920)
+            }
+        }
         .onAppear { visible = true; featured.seed(catalogue) }
         .task { await featured.refresh(catalogue) }
         .onReceive(catalogue.$home) { featured.update(.bbc,$0?.features ?? []) }
@@ -275,6 +384,7 @@ struct DiscoveryHome: View {
         .onReceive(catalogue.channel5.$knownShows) { _ in featured.seed(catalogue) }
         .onReceive(catalogue.u.$knownShows) { _ in featured.seed(catalogue) }
         .onReceive(featured.$features) { values in
+            TopShelfFeed.featured = values
             if bannerFocused { pendingFeatures = values } else { applyFeatures(values) }
         }
         .onChange(of:bannerFocused) { _,focused in
@@ -296,6 +406,7 @@ struct DiscoveryHome: View {
             guard !Task.isCancelled, visible, !bannerFocused, phase == .active else { return }
             withAnimation(.easeInOut(duration: 0.4)) { state.banner = (state.banner + 1) % rotationKey.count }
         }
+        .episodePlayer(player, library: library, catalogue: catalogue, errorsExpire: true)
     }
     private func applyFeatures(_ values: [HomeFeature]) {
         let values = values.filter { networks.isOn($0.show.provider) }
@@ -364,7 +475,7 @@ private struct MixedHomepageRows: View {
                         }
                     }
                     if row.provider == .itv, row.id == rows.first(where:{ $0.provider == .itv })?.id, let warning = itv.warning {
-                        Text(warning).font(.callout).foregroundStyle(.secondary)
+                        Text(warning).font(.tellyBody).foregroundStyle(.secondary)
                     }
                     ScrollView(.horizontal) {
                         LazyHStack(spacing:28) {
@@ -393,10 +504,10 @@ struct BrowseView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                Text("Browse programmes").font(.largeTitle).bold()
+                Text("Browse programmes").font(.tellyTitle)
                 UnifiedCategoriesGrid(catalogue: catalogue, itv: catalogue.itv, library: library, index: index)
                 Text("Choose a category. Programme listings load one page at a time; episodes load when you open a programme.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.tellyBody).foregroundStyle(.secondary)
             }.padding(60)
         }
     }
@@ -415,10 +526,10 @@ struct ProgrammePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(title).font(.system(size: 48, weight: .bold))
+                    Text(title).font(.tellyTitle)
                     Spacer()
                     if category != nil { CategorySortToggle() }
-                    if page.count > 0 {Text("\(page.count) programmes").font(.callout).foregroundStyle(.secondary)}
+                    if page.count > 0 {Text("\(page.count) programmes").font(.tellyBody).foregroundStyle(.secondary)}
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 28)], spacing: 30) {
                     ForEach(Array(CategorySorting.sorted(page.shows,by:sortOrder,cached:catalogue.categoryDates).enumerated()), id: \.element.id) { position, show in
@@ -427,7 +538,7 @@ struct ProgrammePage: View {
                     }
                 }
                 if let error = page.error {
-                    Text(error).font(.callout).foregroundStyle(.orange)
+                    Text(error).font(.tellyBody).foregroundStyle(.orange)
                     Button("Retry") {Task {await page.next(category:category,letter:letter,sort:sortOrder)}}
                 }
             }.padding(60)
@@ -496,28 +607,32 @@ private struct ProgrammeCardSurface<Content: View>: View {
 }
 struct ShowCard: View {
     let show: CatalogueShow
+    @State private var years: String?
+    /// The years a series ran or a film's year. Paid programmes say so instead, as they can't be played here.
+    private var facts: String {
+        if show.premium == true { return show.provider == .channel4 ? "Channel 4+" : "ITV Premium" }
+        return (show.singleEpisode ? show.episodes.first.flatMap { AirDate.short($0.programme) } ?? show.productionYear.map(String.init) : years) ?? ""
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             ProgrammeThumbnail(url: show.image, uhd: show.uhdListed == true, hdr: show.hdrListed == true, provider: show.provider)
-            Text(show.title).font(.headline).lineLimit(2)
-                .frame(maxWidth: .infinity, minHeight: 60, maxHeight: 60, alignment: .topLeading)
+            // Room for two lines whatever the title, so the years line up along a row.
+            Text(show.title).font(.tellyCard).lineLimit(2)
+                .frame(maxWidth: .infinity, minHeight: 64, maxHeight: 64, alignment: .topLeading).padding(.top, 14)
             HStack {
-                Text(show.premium == true ? (show.provider == .channel4 ? "Channel 4+" : "ITV Premium") : show.singleEpisode ? "" : show.expectedEpisodes == 1 ? "1 episode" : show.expectedEpisodes > 1 ? "\(show.expectedEpisodes) episodes" : "")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(facts).font(.tellyCaption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 12)
                 ProviderBadge(provider: show.provider, subdued: true)
-            }.frame(minHeight: 40)
+            }.frame(minHeight: 40).padding(.top, 6)
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: show.id) {
+            years = nil
+            // Cards that only flash past while scrolling don't ask.
+            do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+            let found = await AirDateService.shared.years(show, card: true)
+            if !Task.isCancelled { years = found }
+        }
     }
-}
-@MainActor final class ShowState: ObservableObject {
-    @Published var show: CatalogueShow?
-    @Published var seriesID = ""
-    @Published var displayedEpisodes: [CatalogueEpisode] = []
-    @Published var selection: Programme?
-    @Published var error: String?
-    @Published var retry = 0
-    @Published var episodePage = 1
 }
 /// Every shared programme card uses this destination, including Saved and Search.
 struct CatalogueShowView: View {
@@ -533,121 +648,30 @@ struct CatalogueShowView: View {
         }
     }
 }
-private struct ProgrammeDetailsView: View {
-    @Environment(\.tellyBackdrop) private var backdrop
-    @State private var backdropID = UUID()
-    let show: CatalogueShow
-    @EnvironmentObject private var history: WatchHistory
-    @ObservedObject var catalogue: CatalogueStore
-    @ObservedObject var library: Library
-    var preferUHDSeries = false
-    @StateObject private var state = ShowState()
-    @FocusState private var focusedEpisode: String?
-    var current: CatalogueShow { state.show ?? show }
-    var orderedSeries: [CatalogueSeries] { EpisodeSequence.orderedSeries(current.series) }
-    var selectedEpisodes: [CatalogueEpisode] { state.displayedEpisodes }
-    private func selectSeries(_ id: String) {
-        state.seriesID = id; state.episodePage = 1
-        state.displayedEpisodes = EpisodeSequence.displayed(orderedSeries.first { $0.id == id }?.episodes ?? [],in:current)
-    }
-    var visibleEpisodes: [CatalogueEpisode] { Array(selectedEpisodes.dropFirst((state.episodePage - 1) * 30).prefix(30)) }
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                ProviderBadge(provider: current.provider, subdued: true).padding(.top, 20)
-                Text(current.title).font(.system(size: 84, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.6)
-                    .shadow(color: .black.opacity(0.5), radius: 12)
-                if current.premium == true { Text(current.provider == .channel4 ? "Channel 4+ · subscription playback is not available in this build" : "ITV Premium · account playback is not supported in this build").font(.callout).foregroundStyle(.secondary) }
-                Text(current.summary).font(.system(size: 29)).foregroundStyle(.white.opacity(0.86)).lineLimit(3)
-                    .frame(maxWidth: 1050, alignment: .leading)
-                if let error = state.error { Text(error).foregroundStyle(.orange); Button("Retry") { state.retry += 1 } }
-                // Save waits for the page to load, so a second press on a programme card can't land on it.
-                let canSave = state.show != nil || state.error != nil
-                if canSave || orderedSeries.count > 1 {
-                    HStack(spacing: 20) {
-                        if canSave {
-                            ProgrammeBookmarkButton(show: current, library: library)
-                            if orderedSeries.count > 1 { Rectangle().fill(.white.opacity(0.2)).frame(width: 2, height: 44) }
-                        }
-                        if orderedSeries.count > 1 {
-                            ScrollView(.horizontal) {
-                                HStack(spacing: 20) {
-                                    ForEach(orderedSeries) { series in
-                                        Button(series.title) { selectSeries(series.id) }
-                                            .tint((state.seriesID.isEmpty ? EpisodeSequence.latestSeries(orderedSeries)?.id : state.seriesID) == series.id ? Color(white: 0.75) : .gray)
-                                    }
-                                }.padding(.vertical, 30).padding(.leading, 24).padding(.trailing, 64)
-                            }
-                            // Save stays put while a long list of series scrolls, fading out beside it.
-                            .mask {
-                                HStack(spacing: 0) {
-                                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 20)
-                                    Color.black
-                                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 60)
-                                }
-                            }
-                            .padding(.leading, canSave ? -20 : -24).padding(.trailing, -60)
-                        }
-                        Spacer(minLength: 0)
-                    }.focusSection()
-                }
-                if selectedEpisodes.count > 30 {
-                    HStack(spacing: 24) {
-                        Button("Previous episodes") { state.episodePage -= 1 }.disabled(state.episodePage <= 1)
-                        Text("Episodes \((state.episodePage - 1) * 30 + 1)–\(min(state.episodePage * 30, selectedEpisodes.count))")
-                        Button("More episodes") { state.episodePage += 1 }.disabled(state.episodePage * 30 >= selectedEpisodes.count)
-                    }
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 30)], spacing: 30) {
-                    ForEach(visibleEpisodes) { episode in
-                        Button { state.selection = episode.programme } label: { ProgrammeCard(programme: episode.programme, progress: history.progress(for: episode.id)) }.buttonStyle(ProgrammeCardStyle()).focused($focusedEpisode, equals: episode.id)
-                            .accessibilityIdentifier("episode-" + episode.id)
-                    }
-                }
-                if state.show != nil && selectedEpisodes.isEmpty { Text("No episodes are currently available.").foregroundStyle(.secondary) }
-            }.padding(.horizontal, 80).padding(.vertical, 40)
-        }.scrollClipDisabled()
-        .tellyBackdrop(current.image, model: backdrop, id: backdropID)
-        .task(id: state.retry) {
-            state.error = nil
-            do {
-                state.show = try await catalogue.open(show)
-                if state.seriesID.isEmpty {
-                    let available = preferUHDSeries ? orderedSeries.filter { $0.episodes.contains { $0.programme.uhdListed == true } } : orderedSeries
-                    state.seriesID = EpisodeSequence.latestSeries(available.isEmpty ? orderedSeries : available)?.id ?? ""
-                }
-                selectSeries(state.seriesID)
-            } catch { if !Task.isCancelled { state.error = error.localizedDescription } }
-        }.defaultFocus($focusedEpisode, visibleEpisodes.first?.id)
-        .task(id: visibleEpisodes.first?.id) {
-            guard let first = visibleEpisodes.first?.id else { return }
-            do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
-            focusedEpisode = first
-        }.sheet(item: $state.selection) { DetailView(programme: $0, show: current, library: library) }
-    }
-}
 struct SavedProgrammes: View {
     @EnvironmentObject private var history: WatchHistory
     @ObservedObject var catalogue: CatalogueStore
     @ObservedObject var library: Library
-    @State private var selection: SavedEpisode?
+    @StateObject private var player = EpisodePlayer()
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                if let warning = library.migrationWarning { Text(warning).foregroundStyle(.orange).font(.callout) }
-                if library.saved.isEmpty && library.savedEpisodes.isEmpty { Text("Nothing saved yet. Use Save on a programme's page to follow all of its series here, or Save episode to keep just one.").foregroundStyle(.secondary) }
+                if let warning = library.migrationWarning { Text(warning).font(.tellyBody).foregroundStyle(.orange) }
+                if library.saved.isEmpty && library.savedEpisodes.isEmpty { Text("Nothing saved yet. Use Save on a programme's page to follow all of its series here, or Save episode to keep just one.").font(.tellyBody).foregroundStyle(.secondary) }
                 if !library.savedEpisodes.isEmpty {
-                    Text("Episodes").font(.title2).bold()
+                    Text("Episodes").font(.tellyHeading)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 330))], spacing: 30) {
                         ForEach(library.savedEpisodes) { episode in
-                            Button { selection = episode } label: {
+                            Button { player.play(episode.programme, show: episode.show, history: history, catalogue: catalogue) } label: {
                                 ProgrammeCard(programme: episode.programme, progress: history.progress(for: episode.id), showTitle: episode.show?.title ?? episode.programme.showTitle ?? episode.programme.title)
-                            }.buttonStyle(ProgrammeCardStyle()).accessibilityIdentifier("saved-episode-" + episode.id)
+                            }.buttonStyle(ProgrammeCardStyle())
+                                .contextMenu { EpisodeMenu(programme: episode.programme, show: episode.show, player: player, history: history, library: library, catalogue: catalogue) }
+                                .accessibilityIdentifier("saved-episode-" + episode.id)
                         }
                     }.focusSection()
                 }
                 if !library.saved.isEmpty {
-                    Text("Programmes").font(.title2).bold()
+                    Text("Programmes").font(.tellyHeading)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 330))], spacing: 30) {
                         ForEach(library.saved) { show in
                             NavigationLink { CatalogueShowView(show: show, catalogue: catalogue, library: library) } label: { ShowCard(show: show) }.buttonStyle(ProgrammeCardStyle())
@@ -656,12 +680,12 @@ struct SavedProgrammes: View {
                 }
             }.padding(60)
         }.task { await library.migrate(); await library.refreshArtwork() }
-        .sheet(item: $selection) { SavedEpisodeView(saved: $0, catalogue: catalogue, library: library) }
+        .episodePlayer(player, library: library, catalogue: catalogue)
     }
 }
-/// A saved episode opens at once from what was stored; its programme then loads so the latest
+/// A saved episode's full description opens at once from what was stored; its programme then loads so the latest
 /// episode details and the next episode are available, as they are from the programme's own page.
-private struct SavedEpisodeView: View {
+struct SavedEpisodeView: View {
     let saved: SavedEpisode
     @ObservedObject var catalogue: CatalogueStore
     @ObservedObject var library: Library
@@ -669,7 +693,11 @@ private struct SavedEpisodeView: View {
     private var programme: Programme { loaded?.episodes.first { $0.id == saved.id }?.programme ?? saved.programme }
     var body: some View {
         DetailView(programme: programme, show: loaded ?? saved.show, library: library)
-            .task { if let show = saved.show { loaded = try? await catalogue.open(show) } }
+            .task {
+                guard let show = saved.show, let opened = try? await catalogue.open(show) else { return }
+                loaded = opened
+                if let filled = await AirDateService.shared.filled(opened) { loaded = filled }
+            }
     }
 }
 @MainActor final class LiveState: ObservableObject {
@@ -786,7 +814,7 @@ struct LiveView: View {
                         TellySegments(title: "Channels view", options: ["Channels", "Guide"], selection: $liveMode).frame(width: 460)
                         NetworkFilter(selection: $providerFilter)
                     }
-                    if let error = playback.error { Text(error).foregroundStyle(.orange) }
+                    if let error = playback.error { Text(error).font(.tellyBody).foregroundStyle(.orange) }
                     ChannelGuideView(channels: guideChannels, filter: activeFilter,
                                      additionalStreams: ProfileStore.shared.kidsMode || !networks.isOn(.bbc) || (activeFilter ?? .bbc) != .bbc ? [] : AdditionalLiveStream.all,
                                      playLive: { play($0) },
@@ -868,8 +896,8 @@ struct LiveView: View {
                         }
                     }
                     .overlay(alignment: .bottomLeading) { TellyLiveBadge().padding(12) }
-                HStack { Text(channel.title).font(.system(size: 22, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1); Spacer(); ProviderBadge(provider: channel.provider, subdued: true) }
-                Text(channel.current?.title ?? channel.title).font(.system(size: 26, weight: .bold)).lineLimit(1)
+                HStack { Text(channel.title).font(.tellyCaption).foregroundStyle(.secondary).lineLimit(1); Spacer(); ProviderBadge(provider: channel.provider, subdued: true) }
+                Text(channel.current?.title ?? channel.title).font(.tellyCard).lineLimit(1)
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     let fraction = channel.current.flatMap { current in
                         current.start.map { start in min(max(context.date.timeIntervalSince(start) / max(current.end.timeIntervalSince(start), 1), 0), 1) }
@@ -895,12 +923,12 @@ struct LiveView: View {
                 }
                 let errors = [(ContentProvider.bbc, state.bbcError), (.itv, state.itvError), (.channel4, state.channel4Error), (.channel5, state.channel5Error)]
                     .compactMap { network, error in shows(network) ? error : nil }
-                ForEach(errors, id: \.self) { Text($0).foregroundStyle(.orange) }
+                ForEach(errors, id: \.self) { Text($0).font(.tellyBody).foregroundStyle(.orange) }
                 if !errors.isEmpty { Button("Retry channels") { state.retry += 1 } }
-                if let error = playback.error { Text(error).foregroundStyle(.orange) }
+                if let error = playback.error { Text(error).font(.tellyBody).foregroundStyle(.orange) }
                 let favouriteRow = favourites.ordered(LiveChannelSection.allCases.flatMap { channels(in: $0) }.filter { favourites.contains($0.id) }) { $0.id }
                 if !favouriteRow.isEmpty {
-                    Text("Favourites").font(.title2).bold()
+                    Text("Favourites").font(.tellyHeading)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 34), count: 4), spacing: 34) {
                         ForEach(favouriteRow) { channel in channelCard(channel) }
                     }
@@ -912,7 +940,7 @@ struct LiveView: View {
                             ProviderBadge(provider:section == .itvThemed ? .itv : .channel5,categoryHeading:true)
                                 .accessibilityLabel(section.title).padding(.top,20)
                         } else if section == .additional {
-                            Text(section.title).font(.title2).bold().padding(.top,20)
+                            Text(section.title).font(.tellyHeading).padding(.top,20)
                         }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 34), count: 4), spacing: 34) {
                     ForEach(channels) { channel in channelCard(channel) }
@@ -1041,155 +1069,6 @@ struct LiveChannelPreview: View {
             .onDisappear { preview.stop() }
     }
 }
-struct SettingsView: View {
-    @ObservedObject private var favourites = FavouriteChannels.shared
-    @AppStorage("bbcOneRegion") private var bbcOne = "bbc_one_london"
-    @AppStorage("bbcTwoRegion") private var bbcTwo = "bbc_two_england"
-    @AppStorage("offerLiveFromStart") private var offerLiveFromStart = false
-    @ObservedObject var catalogue: CatalogueStore
-    @ObservedObject private var profileStore = ProfileStore.shared
-    @AppStorage(TellySyncSettings.urlKey) private var syncURL = ""
-    @AppStorage(TellySyncSettings.secretKey) private var syncSecret = ""
-    @State private var syncStatus = ""
-    @State private var editingProfile: String?        // nil = add a new profile
-    @State private var showProfileEditor = false
-    @State private var settingPIN = false
-    private var startupChoices: [String] { ["last"] + profileStore.profiles.map(\.id) + ["ask"] }
-    private func startupLabel(_ value: String) -> String {
-        value == "last" ? "Last used" : value == "ask" ? "Ask" : profileStore.name(value)
-    }
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                Text("Settings").font(.largeTitle).bold()
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Profiles").font(.system(size: 32, weight: .bold))
-                    Text("Each person has their own Continue Watching and Saved list.").font(.system(size: 22)).foregroundStyle(.secondary)
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 28) {
-                            ForEach(profileStore.profiles) { profile in
-                                Button { editingProfile = profile.id; showProfileEditor = true } label: {
-                                    ProfileAvatar(name: profile.name, current: profile.id == profileStore.current, size: 130)
-                                }.buttonStyle(ProgrammeCardStyle())
-                            }
-                            Button { editingProfile = nil; showProfileEditor = true } label: {
-                                VStack(spacing: 12) {
-                                    Image(systemName: "plus").font(.system(size: 50, weight: .semibold))
-                                        .frame(width: 130, height: 130).background(Circle().fill(.white.opacity(0.12)))
-                                    Text("Add").font(.system(size: 24, weight: .semibold))
-                                }.padding(16)
-                            }.buttonStyle(ProgrammeCardStyle())
-                        }.padding(.vertical, 16).padding(.horizontal, 8)
-                    }.scrollClipDisabled()
-                    Text("Select a profile to rename it, switch to it, make it a kids profile or remove it.").font(.system(size: 22)).foregroundStyle(.secondary)
-                    HStack(spacing: 24) {
-                        Button(profileStore.kidsPIN.isEmpty ? "Set kids PIN" : "Change kids PIN") { settingPIN = true }
-                        if !profileStore.kidsPIN.isEmpty { Button("Remove kids PIN") { profileStore.kidsPIN = "" } }
-                        Text(profileStore.kidsPIN.isEmpty ? "No PIN: anyone can switch away from a kids profile."
-                                                          : "The PIN is needed to leave a kids profile. With household sync it applies on every Apple TV.")
-                            .font(.system(size: 22)).foregroundStyle(.secondary)
-                    }
-                    Text("On launch").font(.system(size: 24, weight: .semibold)).foregroundStyle(.secondary).padding(.top, 8)
-                    ScrollView(.horizontal) {
-                        TellySegments(title: "Profile on launch", options: startupChoices.map(startupLabel), selection: Binding(
-                            get: { startupLabel(profileStore.startup) },
-                            set: { label in if let value = startupChoices.first(where: { startupLabel($0) == label }) { profileStore.startup = value } }))
-                            .frame(width: CGFloat(startupChoices.count) * 220)
-                            .padding(.vertical, 12).padding(.horizontal, 4)
-                    }.scrollClipDisabled()
-                }.padding(32).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 24))
-                    .focusSection()   // Down from the menu bar lands in this section even though its first control is at the far left
-                    .fullScreenCover(isPresented: $settingPIN) {
-                        PINPadView(title: "Choose a 4-digit kids PIN", validate: nil) { pin in
-                            if let pin { profileStore.kidsPIN = pin }
-                            settingPIN = false
-                        }
-                    }
-                    .fullScreenCover(isPresented: $showProfileEditor) {
-                        ProfileEditView(profileID: editingProfile) { showProfileEditor = false }
-                    }
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Household sync").font(.system(size: 32, weight: .bold))
-                    Text("Optional. Shares profiles, Continue Watching and Saved between your Apple TVs through a sync server you run, for example the Home Assistant AppDaemon app. Leave the URL empty to keep everything on this Apple TV.")
-                        .font(.system(size: 22)).foregroundStyle(.secondary)
-                    TextField("Server URL, e.g. http://homeassistant.local:5050/api/appdaemon/telly_history", text: $syncURL).frame(width: 1200)
-                    SecureField("Key", text: $syncSecret).frame(width: 1200)
-                    HStack(spacing: 24) {
-                        Button("Test connection") { Task { syncStatus = await TellySyncClient.test() } }
-                        Text(syncStatus).font(.system(size: 22)).foregroundStyle(.secondary)
-                    }
-                }.padding(32).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 24))
-                    .focusSection()
-                    .onChange(of: syncURL) { _, _ in profileStore.scheduleSync(); NotificationCenter.default.post(name: ProfileStore.changed, object: nil) }
-                    .onChange(of: syncSecret) { _, _ in profileStore.scheduleSync(); NotificationCenter.default.post(name: ProfileStore.changed, object: nil) }
-                NetworkSwitches()
-                Text("Playback automatically selects the best available quality, including 4K HDR when available. Live channel quality adapts to the stream each broadcaster supplies.").foregroundStyle(.secondary)
-                Text("Programme listings load only when you select a category or letter. Series and episodes load when you open a programme. Saved programmes include all their series.")
-                if let warning = catalogue.storageWarning { Text(warning).foregroundStyle(.orange) }
-                Toggle("Offer watch from start for live TV", isOn: $offerLiveFromStart)
-                Text("When on, opening a channel part-way through a programme asks whether to watch from the start or live. You can also jump back with Watch from start in the player. How far back you can go depends on the broadcaster.")
-                    .font(.system(size: 22)).foregroundStyle(.secondary)
-                NavigationLink {
-                    FavouriteChannelsView(channels: FavouriteChannelsView.knownChannels)
-                } label: {
-                    RegionSettingLabel(title: "Favourite channels", value: favourites.ids.isEmpty ? "None" : "\(favourites.ids.count) chosen")
-                }
-                NavigationLink {
-                    RegionSelectionView(title: "BBC One region", choices: RegionalChannels.bbcOne, selection: $bbcOne)
-                } label: { RegionSettingLabel(title: "BBC One region", value: RegionalChannels.bbcOne.first { $0.id == bbcOne }?.title ?? "London") }
-                NavigationLink {
-                    RegionSelectionView(title: "BBC Two version", choices: RegionalChannels.bbcTwo, selection: $bbcTwo)
-                } label: { RegionSettingLabel(title: "BBC Two version", value: RegionalChannels.bbcTwo.first { $0.id == bbcTwo }?.title ?? "England / Scotland") }
-                NavigationLink("ITV account") { ITVAccountView() }
-                NavigationLink("Channel 5 account") { Channel5AccountView() }
-                NavigationLink("U account") { UAccountView() }
-                UHDSetupView()
-                Text("Telly \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") • Independent TV player").font(.caption).foregroundStyle(.secondary)
-            }.padding(60)
-        }
-    }
-}
-
-private struct RegionSettingLabel: View {
-    let title: String
-    let value: String
-    var body: some View {
-        HStack { Text(title); Spacer(); Text(value).foregroundStyle(.secondary); Image(systemName: "chevron.right") }
-            .frame(maxWidth: .infinity).padding(.vertical, 8)
-    }
-}
-private struct RegionSelectionView: View {
-    let title: String
-    let choices: [RegionalChannelChoice]
-    @Binding var selection: String
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Text(title).font(.largeTitle).bold()
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 36), GridItem(.flexible())], spacing: 22) {
-                    ForEach(choices) { choice in
-                        Button {
-                            selection = choice.id
-                            dismiss()
-                        } label: {
-                            HStack {
-                                Text(choice.title); Spacer()
-                                Image(systemName: selection == choice.id ? "checkmark.circle.fill" : "circle").opacity(selection == choice.id ? 1 : 0.3)
-                                    .symbolRenderingMode(.palette).foregroundStyle(selection == choice.id ? TellyColour.blue : Color.secondary)
-                            }.frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 14)
-                        }.buttonStyle(OutlinedActionButtonStyle())
-                    }
-                }.padding(.horizontal, 36).padding(.vertical, 20)
-            }.scrollClipDisabled()
-        }.padding(60)
-        .onExitCommand { dismiss() }
-    }
-}
-
-
 private struct HomeProgrammeCard: View {
     let show: CatalogueShow
     let poster: Bool
@@ -1197,7 +1076,7 @@ private struct HomeProgrammeCard: View {
         if poster {
             AsyncImage(url: show.portraitImage) { phase in
                 if let image = phase.image { image.resizable().scaledToFill() }
-                else { ZStack { Color(white: 0.12); Text(show.title).font(.title3).multilineTextAlignment(.center).padding(24) } }
+                else { ZStack { Color(white: 0.12); Text(show.title).font(.tellyCard).multilineTextAlignment(.center).padding(24) } }
             }.frame(width: 260, height: 390).clipped().cornerRadius(12)
                 .overlay(alignment: .bottomTrailing) { ProviderBadge(provider: show.provider, subdued: true).padding(14) }
                 .accessibilityLabel(show.title)
@@ -1222,7 +1101,7 @@ struct FavouriteChannelsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Text("Favourite channels").font(.largeTitle).bold()
+                Text("Favourite channels").font(.tellyTitle)
                 Text("Favourites come first on the Channels page, in the guide and on the Top Shelf. Each profile has its own, and they sync with household sync. You can also long-press a channel on the Channels page.")
                     .font(.system(size: 24)).foregroundStyle(.secondary)
                 if !favourites.ids.isEmpty {

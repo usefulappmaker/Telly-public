@@ -66,6 +66,7 @@ struct Channel4CatalogueAPI {
         guard let brand = initial["brand"] as? [String: Any] else { throw BBCError.message("Channel 4 programme details are unavailable.") }
         var result = show(brand) ?? fallback
         result.indexedAt = Date()
+        result.nextEpisodeLabel = brand["nextOnLabel"] as? String
         var seen = Set<String>()
         result.episodes = (brand["episodes"] as? [[String: Any]] ?? []).compactMap { e in
             guard let id = e["programmeId"] as? String, id.range(of: #"^[0-9]+-[0-9]+$"#, options: .regularExpression) != nil,
@@ -76,7 +77,8 @@ struct Channel4CatalogueAPI {
             let series = e["seriesNumber"] as? Int ?? 1
             let title = e["fullTitle"] as? String ?? e["title"] as? String ?? "Episode"
             let secondary = e["secondaryTitle"] as? String ?? ""
-            let subtitle = secondary.isEmpty ? title : title + " · " + secondary
+            let name = result.singleEpisode ? title : CatalogueEpisode.label(number: e["episodeNumber"] as? Int, name: title)
+            let subtitle = secondary.isEmpty || name.contains(secondary) ? name : name + " · " + secondary
             var p = Programme(id: "c4:" + id, title: result.title, summary: e["fullDescription"] as? String ?? e["summary"] as? String ?? "", image: image(e["image"]) ?? result.image, version: "", guidance: e["guidance"] as? String)
             p.showID = result.id; p.showTitle = result.title; p.episodeSubtitle = subtitle
             p.durationText = e["durationLabel"] as? String
