@@ -17,7 +17,7 @@ Telly is an independent, open-source **tvOS 17+** app for discovering and watchi
 - **Featured:** highlights from the BBC, ITV, Channel 4, Channel 5 and U.
 - **Browse together:** shared categories across providers. Films, Comedy, Drama, Entertainment and more live in one place.
 - **Search:** programme title and synopsis search across the catalogues, using the Apple TV keyboard and supported iPhone keyboard/dictation.
-- **Saved programmes:** save a whole show, or just one episode, across any supported network and open it later.
+- **Saved programmes:** save a whole show, or just one episode, across any supported network and open it later. Press and hold one in Saved to remove it.
 - **Continue Watching:** locally saved progress, resume/start-over actions, and the next available episode after completion.
 - **Episode navigation:** a programme page opens on its title and description with **Play** ready, which resumes a part-watched episode or plays the next one. Press down for the series buttons and a row of large episode cards, each with its description. It opens on the series you are part-way through, otherwise the latest. Episodes are listed first to last, but soaps, and programmes with a series of 15 or more episodes (Gogglebox, Love Island), list the newest first; Settings → Watching changes that number, or applies it to every programme or none. Long runs without series (Panorama, Question Time), and programmes whose series are out of order by date, are grouped by year instead, newest first.
 - **One press plays:** pressing an episode, on its programme's page or in Saved, plays it straight away. Press and hold for Play from the start, Mark as watched, Save episode and Full description.

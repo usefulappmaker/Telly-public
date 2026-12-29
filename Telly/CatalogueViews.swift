@@ -60,6 +60,7 @@ struct HomeView: View {
     /// The tab whose first page is on screen; nil while a programme or category is open over it.
     @State private var firstPage: String?
     private var stackID: String { "\(tab.rawValue)-\(navigationRevision)" }
+    private var pageOpen: Bool { firstPage != stackID }
     @FocusState private var focusedTab: TellyTab?
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var profiles = ProfileStore.shared
@@ -91,8 +92,8 @@ struct HomeView: View {
                     TellyTabButton(tab:value,selection:$tab,focus:$focusedTab) {
                         // Or the new tab would open with the programme chosen from the Top Shelf still over it.
                         shelfShow = nil
-                        // Re-selecting a root tab also discards nested view-based destinations.
-                        if value == tab && (value == .home || value == .browse) { navigationRevision &+= 1 }
+                        // Choosing the tab already open closes any page open over it; Home and Browse also start afresh.
+                        if value == tab && (value == .home || value == .browse || pageOpen) { showFirstPage() }
                         tab = value
                     }
                 }
@@ -102,11 +103,19 @@ struct HomeView: View {
         }.focusSection()
         .padding(.horizontal, 64).padding(.top, 34).frame(height: tellyHeaderHeight, alignment: .top)
     }
-    /// Back from any other tab. A second Back, from Home, leaves Telly.
+    private func showFirstPage() {
+        // A channel opened from the Top Shelf would otherwise start again.
+        shelfShow = nil; liveLaunch = nil
+        navigationRevision &+= 1
+    }
+    /// Back from any other tab's first page. A second Back, from Home, leaves Telly.
     private func goHome() {
         shelfShow = nil
-        if tab == .home { navigationRevision &+= 1 }
         tab = .home; focusedTab = .home
+    }
+    /// Back from the top bar: first to the list a page was opened from, then Home.
+    private func backFromHeader() {
+        if pageOpen { showFirstPage(); focusedTab = tab } else { goHome() }
     }
     var body: some View {
         let stack = stackID   // a page that is going away must still know its own name
@@ -116,7 +125,7 @@ struct HomeView: View {
             TellyBackdrop.base.opacity(backdrop.dimmed ? 0.86 : 0).ignoresSafeArea()
                 .animation(.easeOut(duration: 0.3), value: backdrop.dimmed)
             VStack(spacing: 0) {
-            header.modifier(HeaderBack(player: resume, goHome: tab == .home && firstPage == stackID ? nil : goHome))
+            header.modifier(HeaderBack(player: resume, goBack: tab == .home && !pageOpen ? nil : backFromHeader))
             NavigationStack {
                 Group {
                 switch tab {
@@ -212,10 +221,10 @@ struct HomeView: View {
 private struct HeaderBack: ViewModifier {
     let player: EpisodePlayer
     @ObservedObject private var playback: PlaybackModel
-    let goHome: (() -> Void)?
-    init(player: EpisodePlayer, goHome: (() -> Void)?) { self.player = player; playback = player.playback; self.goHome = goHome }
+    let goBack: (() -> Void)?
+    init(player: EpisodePlayer, goBack: (() -> Void)?) { self.player = player; playback = player.playback; self.goBack = goBack }
     func body(content: Content) -> some View {
-        content.onExitCommand(perform: player.busy ? { player.cancel() } : goHome)
+        content.onExitCommand(perform: player.busy ? { player.cancel() } : goBack)
     }
 }
 private struct TellyTabButton: View {
@@ -640,11 +649,13 @@ struct CatalogueShowView: View {
     @ObservedObject var catalogue: CatalogueStore
     @ObservedObject var library: Library
     var preferUHDSeries = false
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
         if let path = ITVCatalogueAPI.collectionPath(show) {
             ITVCollectionView(title: show.title, path: path, catalogue: catalogue, library: library)
         } else {
             ProgrammeDetailsView(show: show, catalogue: catalogue, library: library, preferUHDSeries: preferUHDSeries)
+                .onExitCommand { dismiss() }   // back to the list it was opened from, never past it to Home
         }
     }
 }
@@ -675,6 +686,7 @@ struct SavedProgrammes: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 330))], spacing: 30) {
                         ForEach(library.saved) { show in
                             NavigationLink { CatalogueShowView(show: show, catalogue: catalogue, library: library) } label: { ShowCard(show: show) }.buttonStyle(ProgrammeCardStyle())
+                                .contextMenu { Button("Remove from Saved") { library.remove(show) } }
                         }
                     }.focusSection()   // a short row is still reached from any tab or column above
                 }
