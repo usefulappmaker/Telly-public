@@ -4,12 +4,16 @@ import AVKit
 
 @MainActor private struct PlaybackTracking {
     let history: WatchHistory
-    let episode: CatalogueEpisode
-    let show: CatalogueShow?
-    let next: CatalogueEpisode?
+    var episode: CatalogueEpisode
+    var show: CatalogueShow?
+    var next: CatalogueEpisode?
     let quality: PlaybackQuality
     let require1080: Bool
     let resumePosition: Double
+    mutating func learn(_ full: CatalogueShow) {
+        episode = full.episodes.first { $0.id == episode.id } ?? episode
+        show = full; next = EpisodeSequence.next(after: episode, in: full)
+    }
 }
 
 @MainActor final class PlaybackModel: ObservableObject {
@@ -53,6 +57,7 @@ import AVKit
     private var failedToEndObserver: NSObjectProtocol?
     private var endedObserver: NSObjectProtocol?
     private var tracking: PlaybackTracking?
+    private var learnedShow: CatalogueShow?
     private var itvFairPlay: ITVFairPlaySession?
     private var channel4FairPlay: Channel4FairPlaySession?
     private var channel5FairPlay: Channel5FairPlaySession?
@@ -85,6 +90,10 @@ import AVKit
             }
             return try await BBCService().source(for: programme, require1080: require1080)
         }
+    }
+    /// The programme with all its episodes, for playback that started before they had loaded: they decide what is next.
+    func learned(_ show: CatalogueShow) {
+        if tracking != nil { tracking?.learn(show) } else if loading { learnedShow = show }
     }
     func startLive(_ selected: LiveChannel, fromStart: Bool = false, ready: @escaping () -> Void) {
         let channel = selected.provider == .bbc ? RegionalChannels.resolve(selected) : selected
@@ -210,8 +219,9 @@ import AVKit
             var details = fresh ?? programme
             if details.summary.isEmpty { details = programme }
             details.durationText = details.durationText ?? programme.durationText
-            details.firstBroadcast = details.firstBroadcast ?? programme.firstBroadcast
-            details.firstBroadcastDateTime = details.firstBroadcastDateTime ?? programme.firstBroadcastDateTime
+            // The programme may already carry the television date; the fresh details only have the iPlayer one.
+            details.firstBroadcast = programme.firstBroadcast ?? details.firstBroadcast
+            details.firstBroadcastDateTime = programme.firstBroadcastDateTime ?? details.firstBroadcastDateTime
             self.infoProgramme = details
             self.applyInfo(to: item)
             guard let url = details.image ?? programme.image, url.scheme == "https" else { return }
@@ -337,6 +347,8 @@ import AVKit
                     guard sought else { throw BBCError.message("Unable to seek to the saved position. Close and retry.") }
                 }
                 tracking = context
+                if let learnedShow { tracking?.learn(learnedShow) }
+                learnedShow = nil
                 endedObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
                     Task { @MainActor [weak self] in
                         guard let self, self.generation == id else { return }
@@ -487,7 +499,7 @@ import AVKit
         liveUHD?.stop(); liveUHD = nil
         liveSubtitles?.stop(); liveSubtitles = nil
         protectionFailure = nil
-        checkpoint(); tracking = nil
+        checkpoint(); tracking = nil; learnedShow = nil
         extrasTasks.forEach { $0.cancel() }; extrasTasks = []
         if let clockObserver { player.removeTimeObserver(clockObserver) }; clockObserver = nil
         skipMarkers = []; activeSkip = nil
@@ -1008,7 +1020,7 @@ final class PlayerQualityOverlay: UIView {
         label.isHidden = true
         alpha = 0
         addSubview(label)
-        titleLabel.font = .systemFont(ofSize: 57, weight: .bold)
+        titleLabel.font = .systemFont(ofSize: 48, weight: .semibold)
         subtitleLabel.font = .systemFont(ofSize: 25, weight: .medium)
         liveLabel.font = .systemFont(ofSize: 21, weight: .bold)
         liveLabel.text = "LIVE"; liveLabel.backgroundColor = .systemRed
@@ -1114,8 +1126,8 @@ private struct LivePlayerChannels: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 LiveChannelPreview(channel: channel, active: true)
                                 VStack(alignment: .leading, spacing: 8) {
-                                    Text(channel.current?.title ?? channel.title).font(.headline).lineLimit(1)
-                                    Text(channel.title).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(channel.current?.title ?? channel.title).font(.tellyCard).lineLimit(1)
+                                    Text(channel.title).font(.tellyCaption).foregroundStyle(.secondary).lineLimit(1)
                                 }.padding(.horizontal, 12).padding(.bottom, 12)
                             }.frame(width: 350, alignment: .leading)
                         }.buttonStyle(ProgrammeCardStyle()).focused($focusedChannel, equals: channel.id).id(channel.id)
@@ -1165,9 +1177,9 @@ struct PlaybackScreen: View {
                 VStack {
                     Spacer()
                     VStack(alignment:.leading,spacing:18) {
-                        Text("Next episode in \(model.upNextSeconds) seconds").font(.title2).bold()
-                        Text(next.programme.showTitle ?? next.programme.title).font(.title3)
-                        Text(next.subtitle).font(.callout).foregroundStyle(.secondary)
+                        Text("Next episode in \(model.upNextSeconds) seconds").font(.tellyHeading)
+                        Text(next.programme.showTitle ?? next.programme.title).font(.tellySubheading)
+                        Text(next.subtitle).font(.tellyBody).foregroundStyle(.secondary)
                         HStack(spacing:28) {
                             Button("Cancel") { model.cancelAutoplay() }.focused($cancelNextFocused)
                             Button("Play now") { model.playNextEpisode() }

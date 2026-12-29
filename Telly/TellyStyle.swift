@@ -12,6 +12,18 @@ enum TellyColour {
     static let watched = Color(red: 14/255, green: 122/255, blue: 58/255)
 }
 
+/// Text sizes that repeat across the app, in points on the 1920 x 1080 screen.
+extension Font {
+    static let tellyTitle = Font.system(size: 48, weight: .semibold)
+    static let tellyHeading = Font.system(size: 36, weight: .semibold)
+    static let tellySubheading = Font.system(size: 32, weight: .semibold)
+    static let tellyCard = Font.system(size: 26, weight: .medium)
+    static let tellyBody = Font.system(size: 26)
+    static let tellyCaption = Font.system(size: 22)
+    static let tellyButton = Font.system(size: 27, weight: .medium)
+    static let tellyPill = Font.system(size: 25, weight: .medium)
+}
+
 /// The deep blue-black behind every screen, with a faint glow at the top.
 struct TellyBackdrop: View {
     static let base = Color(red: 7/255, green: 9/255, blue: 14/255)
@@ -65,7 +77,7 @@ struct HomepageNetworkHeading: View {
     var body: some View {
         HStack(spacing:22) {
             ProviderBadge(provider:provider,categoryHeading:true)
-            Text(title).font(.title2).bold()
+            Text(title).font(.tellyHeading)
         }.accessibilityAddTraits(.isHeader)
     }
 }
@@ -96,7 +108,7 @@ private struct NeutralPillSurface<Content: View>: View {
     let pressed: Bool
     @Environment(\.isFocused) private var focused
     var body: some View {
-        content.font(.system(size: 25, weight: .semibold)).foregroundStyle(.white.opacity(selected || focused ? 1 : 0.72))
+        content.font(.tellyPill).foregroundStyle(.white.opacity(selected || focused ? 1 : 0.72))
             .padding(.horizontal, 28).padding(.vertical, 15)
             .background(.white.opacity(focused ? 0.22 : selected ? 0.14 : 0.065), in: RoundedRectangle(cornerRadius: 13))
             .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(.white.opacity(focused ? 0.8 : 0), lineWidth: 2) }
@@ -110,7 +122,7 @@ struct CategoryTile: View {
     var body: some View {
         HStack(spacing: 22) {
             Image(systemName: icon).font(.system(size: 34, weight: .medium)).foregroundStyle(.white.opacity(0.72)).frame(width: 52)
-            Text(title).font(.system(size: 34, weight: .semibold)).lineLimit(2)
+            Text(title).font(.tellyCard).lineLimit(2)
                 .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white.opacity(0.4))
@@ -149,7 +161,7 @@ struct ProgrammeCardReview: View {
         ZStack {
             Color.black.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 40) {
-                Text("Programme cards").font(.system(size: 40, weight: .bold))
+                Text("Programme cards").font(.tellyHeading)
                 HStack(alignment: .top, spacing: 44) {
                     ForEach(shows) { show in
                         Button {} label: { ShowCard(show: show).frame(width: 480) }.buttonStyle(ProgrammeCardStyle())

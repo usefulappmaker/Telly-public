@@ -55,14 +55,18 @@ struct ProgrammeCard: View {
                 .accessibilityValue(progress?.completed == true ? "Watched" : progress.map { $0.fraction > 0.02 ? "\(Int($0.fraction * 100))% watched" : "" } ?? "")
             if let showTitle {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(showTitle).font(.headline).lineLimit(1)
-                    Text(programme.episodeSubtitle ?? programme.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }.frame(maxWidth: .infinity, minHeight: 76, maxHeight: 76, alignment: .topLeading)
+                    Text(showTitle).font(.tellyCard).lineLimit(1)
+                    Text(programme.episodeSubtitle ?? programme.title).font(.tellyCaption).foregroundStyle(.secondary).lineLimit(1)
+                }.frame(maxWidth: .infinity, minHeight: 64, maxHeight: 64, alignment: .topLeading)
             } else {
-                Text(programme.episodeSubtitle ?? programme.title).font(.headline).lineLimit(2)
-                    .frame(maxWidth: .infinity, minHeight: 60, maxHeight: 60, alignment: .topLeading)
+                Text(programme.episodeSubtitle ?? programme.title).font(.tellyCard).lineLimit(2)
+                    .frame(maxWidth: .infinity, minHeight: 64, maxHeight: 64, alignment: .topLeading)
             }
-            HStack { Spacer(); ProviderBadge(provider: programme.provider, subdued: true) }.frame(minHeight: 40)
+            HStack {
+                if let date = AirDate.short(programme) { Text(date).font(.tellyCaption).foregroundStyle(.secondary).lineLimit(1) }
+                Spacer(minLength: 12)
+                ProviderBadge(provider: programme.provider, subdued: true)
+            }.frame(minHeight: 40)
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -79,30 +83,32 @@ struct DetailView: View {
     private var details: Programme { state.fresh ?? programme }
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
-            Text(programme.showTitle ?? programme.title).font(.largeTitle).bold()
-            if let subtitle = programme.episodeSubtitle, !subtitle.isEmpty { Text(subtitle).font(.title2) }
+            Text(programme.showTitle ?? programme.title).font(.tellyTitle)
+            if let subtitle = programme.episodeSubtitle, !subtitle.isEmpty { Text(subtitle).font(.tellySubheading) }
             ProviderBadge(provider: programme.provider)
-            Text(programme.summary).font(.title3)
+            Text(programme.summary).font(.tellyBody).lineSpacing(4)
             HStack(spacing: 18) {
                 if details.uhdListed == true { UHDListedBadge(hdr: details.hdrListed == true) }
-                if let duration = details.durationText, !duration.isEmpty { Text(duration).font(.callout).foregroundStyle(.secondary) }
+                if let duration = details.durationText, !duration.isEmpty { Text(duration).font(.tellyBody).foregroundStyle(.secondary) }
+                // The programme's own date comes first: it is the TV broadcast, where the fresh BBC details may only have the iPlayer date.
+                if let aired = AirDate.label(programme) ?? AirDate.label(details) { Text(aired).font(.tellyBody).foregroundStyle(.secondary) }
             }
             if details.uhdListed == true && !UHDIdentityVault.isConfigured {
                 Text("Connect TwinVine in Settings to enable 4K playback. Until then, this episode will play in HD.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.tellyBody).foregroundStyle(.secondary)
             }
-            if let guidance = programme.guidance, !guidance.isEmpty { Text(guidance).foregroundStyle(.orange) }
+            if let guidance = programme.guidance, !guidance.isEmpty { Text(guidance).font(.tellyBody).foregroundStyle(.orange) }
             if history.resumePosition(for: programme.id) > 0 {
-                Text("Your saved position will resume automatically.").font(.callout).foregroundStyle(.secondary)
+                Text("Your saved position will resume automatically.").font(.tellyBody).foregroundStyle(.secondary)
             }
-            if programme.premium == true { Text(programme.provider == .channel4 ? "Channel 4+ · subscription playback is not available in this build." : "ITV Premium · account playback is not available in this build.").font(.callout).foregroundStyle(.orange) }
-            Text(playback.status).font(.callout).foregroundStyle(.secondary)
-            if let error = playback.error { Text(error).foregroundStyle(.orange).font(.callout) }
+            if programme.premium == true { Text(programme.provider == .channel4 ? "Channel 4+ · subscription playback is not available in this build." : "ITV Premium · account playback is not available in this build.").font(.tellyBody).foregroundStyle(.orange) }
+            Text(playback.status).font(.tellyBody).foregroundStyle(.secondary)
+            if let error = playback.error { Text(error).foregroundStyle(.orange).font(.tellyBody) }
             HStack(spacing: 24) {
                 Button {
                     playback.start(programme, history: history, show: show) { state.playing = true }
                 } label: {
-                    Image(systemName: "play.fill").font(.system(size: 34)).frame(width: 40, height: 46)
+                    Image(systemName: "play.fill").font(.system(size: 27)).frame(width: 32, height: 36)
                 }.accessibilityLabel(playback.loading ? "Finding the best stream" : "Play at the best available quality")
                     .disabled(playback.loading || programme.premium == true).buttonStyle(OutlinedActionButtonStyle(square: true))
                 if !playback.loading, history.resumePosition(for: programme.id) > 0 {
@@ -164,8 +170,8 @@ private struct OutlinedActionSurface<Content: View>: View {
     @Environment(\.isFocused) private var focused
     @Environment(\.isEnabled) private var enabled
     var body: some View {
-        content.font(.system(size: 34, weight: .medium)).foregroundStyle(focused ? Color.black : Color.white)
-            .padding(.horizontal, square ? 0 : 32).frame(width: square ? 84 : nil, height: 84)
+        content.font(.tellyButton).foregroundStyle(focused ? Color.black : Color.white)
+            .padding(.horizontal, square ? 0 : 32).frame(width: square ? 66 : nil, height: 66)
             .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(focused ? Color.white : Color.white.opacity(0.1)))
             .scaleEffect(pressed ? 0.97 : focused ? 1.06 : 1)
             .shadow(color: .black.opacity(focused ? 0.45 : 0), radius: 16, y: 8)

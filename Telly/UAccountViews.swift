@@ -55,11 +55,11 @@ struct UAccountView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:26) {
                 ProviderBadge(provider:.u)
-                Text(account.signedIn ? "U account" : "Sign in to U").font(.largeTitle).bold()
+                Text(account.signedIn ? "U account" : "Sign in to U").font(.tellyTitle)
                 if account.signedIn {
-                    Text("You’re signed in. U programmes are ready to watch.").font(.title3)
+                    Text("You’re signed in. U programmes are ready to watch.").font(.tellyBody)
                     Button("Sign out of U") { Task { await account.signOut(); model.retry += 1 } }
-                    Text("This signs U out of Telly on this Apple TV.").foregroundStyle(.secondary)
+                    Text("This signs U out of Telly on this Apple TV.").font(.tellyBody).foregroundStyle(.secondary)
                 } else if checked {
                     HStack(alignment:.top,spacing:55) {
                         if let qr = model.qr {
@@ -67,18 +67,18 @@ struct UAccountView: View {
                                 .padding(20).background(.white).cornerRadius(16).accessibilityLabel("Scan to sign in on U’s website")
                         }
                         VStack(alignment:.leading,spacing:22) {
-                            Text("Scan the QR code with your phone, or visit").font(.title3)
-                            Text("u.co.uk/activate").font(.title2).bold()
-                            Text("Sign in to U and enter this code:")
-                            if let code = model.code { Text(code).font(.system(size:66,weight:.bold,design:.monospaced)).tracking(7) }
-                            Text(model.status).foregroundStyle(.secondary)
+                            Text("Scan the QR code with your phone, or visit").font(.tellyBody)
+                            Text("u.co.uk/activate").font(.tellyHeading)
+                            Text("Sign in to U and enter this code:").font(.tellyBody)
+                            if let code = model.code { Text(code).font(.system(size:66,weight:.semibold,design:.monospaced)).tracking(7) }
+                            Text(model.status).font(.tellyBody).foregroundStyle(.secondary)
                         }
                     }
-                    Text("Telly connects automatically once U confirms your sign-in. Your password stays on U’s website.").foregroundStyle(.secondary)
-                    if let error = model.error { Text(error).foregroundStyle(.orange) }
+                    Text("Telly connects automatically once U confirms your sign-in. Your password stays on U’s website.").font(.tellyBody).foregroundStyle(.secondary)
+                    if let error = model.error { Text(error).font(.tellyBody).foregroundStyle(.orange) }
                     Button("Get a new code") { model.retry += 1 }
-                } else { Text("Checking U sign-in…").foregroundStyle(.secondary) }
-                if let error = account.error { Text(error).foregroundStyle(.orange) }
+                } else { Text("Checking U sign-in…").font(.tellyBody).foregroundStyle(.secondary) }
+                if let error = account.error { Text(error).font(.tellyBody).foregroundStyle(.orange) }
                 Button("Close") { dismiss() }
             }.padding(70)
         }.task(id:"\(phase)-\(model.retry)") {

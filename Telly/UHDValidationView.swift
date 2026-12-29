@@ -226,6 +226,7 @@ struct HistoryLayoutValidationView: View {
     @StateObject private var history = WatchHistory(defaults: UserDefaults(suiteName: "TellyHistoryLayoutPreview")!)
     @StateObject private var library = Library(defaults: UserDefaults(suiteName: "TellyHistoryLayoutLibrary")!)
     @StateObject private var catalogue = CatalogueStore()
+    @StateObject private var player = EpisodePlayer()
     private func episode(_ showID: String, _ id: String, _ title: String, _ number: Int) -> CatalogueEpisode {
         var p = Programme(id: id, title: title, summary: "Discover the latest programmes on Telly.", image: URL(string: "http://127.0.0.1:18746/wide.png"), version: "v0000001", guidance: nil)
         p.showID = showID; p.showTitle = title; p.episodeSubtitle = "Series 1: \(number). Episode \(number)"
@@ -250,8 +251,8 @@ struct HistoryLayoutValidationView: View {
             } else {
                 ScrollView { VStack(alignment: .leading, spacing: 30) {
                     Image("TellyBoxLogo").resizable().scaledToFit().frame(width: 96, height: 36)
-                    ContinueWatchingRow(catalogue: catalogue, library: library)
-                }.padding(64) }
+                    ContinueWatchingRow(catalogue: catalogue, player: player)
+                }.padding(64) }.episodePlayer(player, library: library, catalogue: catalogue)
             }
         }.environmentObject(history).task {
             for record in history.records { history.remove(record.id) }

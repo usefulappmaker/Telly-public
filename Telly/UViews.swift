@@ -38,9 +38,9 @@ import SwiftUI
     func category(_ genres: [Genre]) -> [CatalogueShow] {
         knownShows.filter { show in genres.contains { UCatalogueAPI.belongs(show,genre:$0.id) } }
     }
-    func details(_ show: CatalogueShow) async throws -> CatalogueShow {
+    func details(_ show: CatalogueShow, partial: PartialShow? = nil) async throws -> CatalogueShow {
         if let cached = detailsCache[show.id], let date = cached.indexedAt, Date().timeIntervalSince(date) < 300 { return cached }
-        let result = try await client.details(show); try Task.checkCancellation()
+        let result = try await client.details(show, partial: partial); try Task.checkCancellation()
         if detailsCache.count >= 12 { detailsCache.removeAll() }
         detailsCache[show.id] = result
         return result
@@ -90,7 +90,7 @@ struct UCategoryPreview: View {
             }
             UShowRow(shows:Array(CategorySorting.sorted(store.category(genres),by:.alphabetical).prefix(20)),catalogue:catalogue,library:library)
             if let error = store.error {
-                Text(error).font(.callout).foregroundStyle(.secondary)
+                Text(error).font(.tellyBody).foregroundStyle(.secondary)
                 Button("Retry U") { Task { await store.refresh() } }
             }
         }.task { await store.refresh() }
@@ -115,8 +115,8 @@ struct UCategoryView: View {
                             .task { if position >= visible - 8 { visible = min(shows.count,visible + 30) } }
                     }
                 }
-                if shows.isEmpty { Text("No U programmes are currently listed in this category.").foregroundStyle(.secondary) }
-                if let error = store.error { Text(error).foregroundStyle(.secondary) }
+                if shows.isEmpty { Text("No U programmes are currently listed in this category.").font(.tellyBody).foregroundStyle(.secondary) }
+                if let error = store.error { Text(error).font(.tellyBody).foregroundStyle(.secondary) }
             }.padding(60)
         }.task { await store.refresh() }.onExitCommand { dismiss() }
     }

@@ -1,5 +1,9 @@
 import Foundation
 
+private extension Programme {
+    func with(id: String) -> Programme { Programme(id: id, title: title, summary: summary, image: image, version: version, guidance: guidance) }
+}
+
 @main struct WatchHistoryTests {
     @MainActor static func main() throws {
         func episode(_ id: String, season: Int = 1, number: Int, date: String? = nil) -> CatalogueEpisode {
@@ -15,21 +19,26 @@ import Foundation
         precondition(EpisodeSequence.next(after: three, in: show)?.id == nextSeries.id, "Advance to the first episode of the next series")
         precondition(EpisodeSequence.next(after: nextSeries, in: show) == nil, "Final episode has no invented successor")
         precondition(EpisodeSequence.latestSeries(show.series)?.title == "Series 2", "Programme page defaults to most recent season")
-        precondition(EpisodeSequence.displayed([three,two,one],in:show).map(\.id) == [one.id,two.id,three.id], "Normal series keep forward episode order")
+        precondition(EpisodeSequence.displayed([three,two,one],.forward).map(\.id) == [one.id,two.id,three.id], "Normal series keep forward episode order")
+        // The BBC files all drama under "drama-and-soaps", which must not make a drama behave like a soap.
+        var drama = show
+        drama.categories = ["drama-and-soaps"]
+        precondition(!EpisodeSequence.isSoap(drama) && EpisodeSequence.displayed([nextSeries,three,two,one],.forward).map(\.id) == [one.id,two.id,three.id,nextSeries.id], "BBC drama lists first to last")
+        precondition(EpisodeSequence.next(after: one,in:drama)?.id == two.id, "BBC drama plays on")
         var soap = show
         soap.title = "EastEnders"; soap.categories = ["drama-and-soaps","soaps"]
-        precondition(EpisodeSequence.newestFirst(soap), "Use available soap category tags")
-        precondition(EpisodeSequence.displayed([one,two,three],in:soap).map(\.id) == [three.id,two.id,one.id], "Soaps browse newest first")
-        precondition(EpisodeSequence.next(after: one,in:soap)?.id == two.id, "Descending browsing never reverses autoplay")
+        precondition(EpisodeSequence.isSoap(soap), "Use available soap category tags")
+        precondition(EpisodeSequence.displayed([one,three,two],.newest).map(\.id) == [three.id,two.id,one.id], "Soaps list their newest episode first")
+        precondition(EpisodeSequence.next(after: one,in:soap)?.id == two.id, "Soaps play on to the following episode")
         var doubleOne = one, doubleTwo = two, tomorrow = three
         doubleOne.broadcastDate = "2026-10-27T06:00:00Z"; doubleTwo.broadcastDate = doubleOne.broadcastDate
         tomorrow.broadcastDate = "2026-10-28T06:00:00Z"
         soap.episodes = [tomorrow,doubleTwo,doubleOne]
         precondition(EpisodeSequence.next(after:doubleOne,in:soap)?.id == doubleTwo.id,"Same-time double bill uses episode position before tomorrow")
         soap.categories = []
-        precondition(EpisodeSequence.newestFirst(soap), "Known soap fallback when tags are omitted")
+        precondition(EpisodeSequence.isSoap(soap), "Known soap fallback when tags are omitted")
         soap.title = "Long-running documentary"; soap.expectedEpisodes = 1011
-        precondition(!EpisodeSequence.newestFirst(soap), "Episode count alone must not reverse a programme")
+        precondition(!EpisodeSequence.isSoap(soap), "Episode count alone does not make a soap")
         let oldYear = CatalogueEpisode(programme:one.programme,subtitle:"Old",duration:"",sliceID:"year25",seriesTitle:"2025",broadcastDate:"2025-12-31T20:00:00Z")
         let newYear = CatalogueEpisode(programme:two.programme,subtitle:"New",duration:"",sliceID:"year26",seriesTitle:"2026",broadcastDate:"2026-01-01T20:00:00Z")
         soap.episodes = [oldYear,newYear]
@@ -38,7 +47,109 @@ import Foundation
         precondition(EpisodeSequence.latestSeries([unknownA,unknownB])?.id == "b", "Undated season labels use episode broadcast dates")
         soap.title = "EastEnders"
         let archive = (1...1011).map { episode("archive-\($0)",number:$0) }
-        precondition(EpisodeSequence.displayed(archive,in:soap).prefix(30).map(\.id) == (982...1011).reversed().map { "archive-\($0)" }, "First page of a 1,011-episode soap archive contains the newest thirty")
+        let listed = EpisodeSequence.displayed(archive,EpisodeSequence.reading(soap, series: soap.series, byYear: false))
+        precondition(listed.map(\.id) == (1...1011).reversed().map { "archive-\($0)" }, "A 1,011-episode soap archive is one list, newest first")
+        // What Play offers.
+        func toPlay(_ episodes: [CatalogueEpisode], _ reading: EpisodeSequence.Reading = .forward, watched: Set<String> = []) -> String? {
+            EpisodeSequence.toPlay(episodes, reading, watched: { watched.contains($0) })?.id
+        }
+        precondition(toPlay(listed,.newest,watched:["archive-1"]) == "archive-1011", "A soap plays its newest episode")
+        precondition(toPlay(EpisodeSequence.displayed([doubleOne,tomorrow,one],.newest),.newest) == tomorrow.id, "An undated extra is not a soap's newest episode")
+        precondition(toPlay([one,two,three]) == one.id && toPlay([one,two,three],watched:[two.id]) == three.id, "Play follows the last watched episode")
+        precondition(toPlay([one,two,three],watched:[three.id]) == one.id && toPlay([one,two],watched:[one.id,two.id]) == one.id && toPlay([]) == nil, "Then the first unwatched, then the first")
+        var paid = one.programme; paid.premium = true
+        let paidOne = CatalogueEpisode(programme:paid,subtitle:"Episode 1",duration:"",sliceID:"s1",seriesTitle:"Series 1",parentPosition:1)
+        precondition(toPlay([paidOne,two]) == two.id && toPlay([paidOne]) == one.id, "Subscription episodes only when there is nothing else")
+        // Badge and name on an episode's card; the series button shows the series.
+        func label(_ subtitle: String, _ series: String, _ badge: String?, _ name: String?) {
+            let found = EpisodeLabel(CatalogueEpisode(programme:one.programme,subtitle:subtitle,duration:"",sliceID:"s",seriesTitle:series))
+            precondition(found == EpisodeLabel(badge:badge,name:name), "\(subtitle) gave \(found)")
+        }
+        label("Series 2: 5. The Story","Series 2","Episode 5","The Story")
+        label("Becoming Mrs Hayward: 1. Chapter 11","Becoming Mrs Hayward","Episode 1","Chapter 11")
+        label("Series 1: Episode 3","Series 1","Episode 3",nil)
+        label("Series 1: 3. Episode 3","Series 1","Episode 3",nil)
+        label("Lethal Legacy: Episode 4","Lethal Legacy","Episode 4",nil)
+        label("40th Anniversary: Part 2","40th Anniversary","Part 2",nil)
+        label("Episode 5 · The Name","Series 1","Episode 5","The Name")
+        label("7: Public Property: 11. Just Like You","7","Episode 11","Public Property: Just Like You")
+        label("Season 17: Shada: Part 6 (Animated)","Season 17","Part 6","Shada (Animated)")
+        label("21/01/2026","Episodes","21 Jan 2026",nil)
+        label("2026: 26/12/2026","Episodes","26 Dec 2026",nil)
+        label("25/12/2026 (Part 2)","Episodes","25 Dec 2026","Part 2")
+        label("Late News: 27/12/2026","Episodes","27 Dec 2026","Late News")
+        label("Thu, 24 Dec 2026","Episodes","Thu, 24 Dec 2026",nil)
+        // Nothing is lost when the button doesn't say it, or the form is unknown.
+        label("The Peter Sellers Story: Episode 3","Episodes","Episode 3","The Peter Sellers Story")
+        label("Series 24: Week 12 Results","Series 24",nil,"Series 24: Week 12 Results")
+        label("99/99/2026","Episodes",nil,"99/99/2026")
+        // Years of a series in one list (Gardeners' World), with extras that number from one again.
+        func labelled(_ id: String, _ subtitle: String, _ number: Int, series: String = "Episodes", date: String? = nil) -> CatalogueEpisode {
+            CatalogueEpisode(programme:one.programme.with(id:id),subtitle:subtitle,duration:"",sliceID:series,seriesTitle:series,parentPosition:number,broadcastDate:date)
+        }
+        let years = [labelled("y1","2025: Episode 1",1),labelled("y2","2025: Episode 2",2),labelled("y3","2026: Episode 1",1),labelled("x1","Compilations 2026: Episode 1",1)]
+        precondition(EpisodeSequence.ordered([years[3],years[2],years[1],years[0]]).map(\.subtitle) == years.map(\.subtitle), "Year by year, then the extras")
+        // A later run named after its story instead of numbered (The Other Bennet Sister).
+        let first = labelled("s1","Series 1: 10. Chapter 10",10,series:"Series 1",date:"2026-03-29T00:00:00Z")
+        let run = [2,1].map { labelled("r\($0)","Becoming Mrs Hayward: \($0). Chapter \(10 + $0)",$0,series:"Becoming Mrs Hayward",date:"2026-12-20T00:00:00Z") }
+        var bennet = show
+        bennet.episodes = run + [first]
+        let tabs = EpisodeSequence.orderedSeries(bennet.series)
+        precondition(tabs.map(\.title) == ["Series 1","Becoming Mrs Hayward"] && EpisodeSequence.latestSeries(tabs)?.title == "Becoming Mrs Hayward", "A named run takes its place by date and opens the page")
+        precondition(EpisodeSequence.next(after: first, in: bennet)?.subtitle == run[1].subtitle, "It starts at its first episode")
+        // Grouped by year when the broadcaster's own grouping is out of order.
+        let today = CategorySorting.date("2026-12-28T12:00:00Z")!
+        func aired(_ id: String, _ subtitle: String, _ day: String?, series: String = "Episodes", number: Int? = nil) -> CatalogueEpisode {
+            var programme = Programme(id: id, title: subtitle, summary: "", image: nil, version: "", guidance: nil)
+            programme.firstBroadcastDateTime = day.map { $0 + "T20:00:00Z" }
+            return CatalogueEpisode(programme: programme, subtitle: subtitle, duration: "", sliceID: series, seriesTitle: series, parentPosition: number, broadcastDate: programme.firstBroadcastDateTime)
+        }
+        func programme(_ episodes: [CatalogueEpisode]) -> CatalogueShow { var value = show; value.title = "Long-running"; value.categories = []; value.episodes = episodes; return value }
+        func days(from first: String, every: Double, _ count: Int) -> [String] {
+            (0..<count).map { String(ISO8601DateFormatter().string(from: CategorySorting.date(first)!.addingTimeInterval(Double($0) * every * 86400)).prefix(10)) }
+        }
+        let reports = programme(days(from: "2025-06-02", every: 21, 26).enumerated().map { aired("p\($0.offset)", "Report \($0.offset)", $0.element) }.reversed())
+        let reportYears = EpisodeSequence.byYear(reports, now: today) ?? []
+        precondition(reportYears.map(\.title) == ["2026","2025"] && EpisodeSequence.latestSeries(reportYears)?.title == "2026", "A long run without series is split by year, newest first")
+        let newest = EpisodeSequence.displayed(reportYears[0].episodes,.newest)
+        precondition(newest.first?.id == "p25" && toPlay(newest,.newest) == "p25" && EpisodeSequence.displayed(reportYears[1].episodes,.newest).last?.id == "p0", "A year lists and plays its newest episode first")
+        precondition(EpisodeSequence.next(after: reports.episodes.first { $0.id == "p10" }!, in: reports)?.id == "p11", "The next one shown follows, whatever its year")
+        let topical = programme(days(from: "2026-01-22", every: 10, 32).enumerated().map { aired("q\($0.offset)", "Debate about \($0.offset)", $0.element) })
+        precondition(EpisodeSequence.byYear(topical, now: today)?.map(\.title) == ["2026"], "A topical programme with one year of episodes opens at the newest too")
+        let boxSet = programme(days(from: "2026-01-22", every: 7, 26).enumerated().map { aired("b\($0.offset)", "Episode \($0.offset + 1)", $0.element, number: $0.offset + 1) })
+        precondition(EpisodeSequence.byYear(boxSet, now: today) == nil, "One numbered run within a year isn't split by year")
+        // A series of 15 or more lists its newest first, and turns the programme's shorter series round with it.
+        func weekly(_ series: Int, _ count: Int) -> [CatalogueEpisode] {
+            days(from: "202\(series)-01-05", every: 7, count).enumerated().map { aired("s\(series)e\($0.offset + 1)", "Series \(series): Episode \($0.offset + 1)", $0.element, series: "Series \(series)", number: $0.offset + 1) }
+        }
+        func reading(_ episodes: [CatalogueEpisode]) -> EpisodeSequence.Reading { let value = programme(episodes); return EpisodeSequence.reading(value, series: value.series, byYear: false) }
+        precondition(reading(weekly(1,14) + weekly(2,14)) == .forward && reading(weekly(1,15) + weekly(2,6)) == .backward, "The length of a series decides, not the programme's total")
+        func chosen(_ newest: EpisodeOrder.Newest, _ long: Int = 15, _ count: Int = 12) -> EpisodeSequence.Reading {
+            let value = programme(weekly(1,count)); return EpisodeSequence.reading(value, series: value.series, byYear: false, order: EpisodeOrder(newest: newest, long: long))
+        }
+        precondition(chosen(.long) == .forward && chosen(.long,10) == .backward && chosen(.all) == .backward && chosen(.off,15,40) == .forward, "The viewer's choice decides")
+        precondition(EpisodeSequence.reading(soap, series: soap.series, byYear: false, order: EpisodeOrder(newest: .off)) == .newest, "A soap lists its newest first whatever is chosen")
+        let extras = aired("best", "Specials: Episode 1", "2022-06-01", series: "Series 2", number: 1)
+        let long = EpisodeSequence.displayed([extras] + weekly(2,16),.backward)
+        precondition(long.first?.id == "s2e16" && long.dropLast().last?.id == "s2e1" && long.last?.id == "best", "Newest first, then the extras")
+        func rowStart(_ watched: Set<String>) -> String? { EpisodeSequence.rowStart(long, .backward, watched: { watched.contains($0) })?.id }
+        precondition(toPlay(long,.backward) == "s2e1" && toPlay(long,.backward,watched:["s2e3"]) == "s2e4", "Play still goes through a long series from the start")
+        precondition(rowStart([]) == "s2e16" && rowStart(["s2e3"]) == "s2e4", "Its row opens at the newest, or where the viewer has got to")
+        // Channel 4 numbers some series by how they were made.
+        let police = programme([
+            aired("c1","Episode 1 · Left for Dead","2018-03-05",series:"Series 6",number:1), aired("c2","Episode 3 · Sudden Death","2019-04-15",series:"Series 6",number:3),
+            aired("c3","Episode 25 · Murder in the Woods","2020-01-15",series:"Series 3",number:25), aired("c4","Episode 4 · The Predator","2023-12-17",series:"Series 3",number:4),
+            aired("c5","Episode 1 · Rikki Neave","2022-07-04",series:"Series 4",number:1), aired("c6","Episode 22 · The Ambush","2026-09-06",series:"Series 4",number:22),
+            aired("c7","Episode 15 · The Hit","2026-12-15",series:"Series 5",number:15)])
+        let policeYears = EpisodeSequence.byYear(police, now: today) ?? []
+        precondition(policeYears.map(\.title) == ["2026","2023","2022","2020","2019","2018"], "Series out of order by date are replaced by years")
+        precondition(EpisodeSequence.displayed(policeYears[0].episodes,.newest).map(\.subtitle) == ["The Hit","The Ambush"], "Their numbers go with them")
+        precondition(EpisodeSequence.next(after: police.episodes[5], in: police)?.subtitle == "Episode 15 · The Hit" && EpisodeSequence.next(after: police.episodes[6], in: police) == nil, "Dates decide what is next, and the newest has nothing after it")
+        var inOrder = [CatalogueEpisode]()
+        for series in 1...6 { for number in 1...4 { inOrder.append(aired("t\(series)-\(number)", "Episode \(number)", "\(2018 + series)-0\(number)-10", series: "Series \(series)", number: number)) } }
+        let steady = programme(inOrder + [aired("special","Episode 5","2025-12-25",series:"Series 3",number:5)])
+        precondition(EpisodeSequence.byYear(steady, now: today) == nil, "Series in order stay as they are, late special and all")
+        precondition(EpisodeSequence.byYear(programme(police.episodes + [aired("c8","Undated",nil,series:"Series 5")]), now: today) == nil, "Too few dates is no reason to regroup")
         let now = Date(timeIntervalSince1970:1000), countdown = NextEpisodeCountdown(now:Date(timeIntervalSince1970:1000))
         precondition(countdown.remaining(at:now) == 15 && countdown.remaining(at:now.addingTimeInterval(14.2)) == 1, "Fifteen second countdown")
         precondition(countdown.remaining(at:now.addingTimeInterval(15)) == 0 && countdown.remaining(at:now.addingTimeInterval(100)) == 0,"Countdown reaches zero without going negative")
@@ -146,6 +257,6 @@ import Foundation
         marks.setWatched(three.id, true)
         let reloaded = WatchHistory(defaults: episodeDefaults)
         precondition(reloaded.progress(for: three.id)?.completed == true && reloaded.progress(for: one.id) == nil, "Episode marks are kept")
-        print("PASS: latest season/year selection, soap archive ordering, chronological succession, 15-second deadline, history persistence and recovery, per-episode watched marks and their sync")
+        print("PASS: latest season/year selection, first-to-last ordering, chronological succession, 15-second deadline, history persistence and recovery, per-episode watched marks and their sync")
     }
 }

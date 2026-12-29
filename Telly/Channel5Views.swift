@@ -30,7 +30,7 @@ import CoreImage.CIFilterBuiltins
         } catch { if !Task.isCancelled { self.error="Channel 5 listings could not refresh. Showing the saved catalogue." } }
     }
     func category(_ genres: [Genre]) -> [CatalogueShow] { knownShows.filter { show in genres.contains { Channel5CatalogueAPI.belongs(show,category:$0.id) } } }
-    func details(_ show: CatalogueShow) async throws -> CatalogueShow { try await api.details(show) }
+    func details(_ show: CatalogueShow, partial: PartialShow? = nil) async throws -> CatalogueShow { try await api.details(show, partial: partial) }
     func search(_ text: String) async throws -> [CatalogueShow] { try await api.search(text) }
 }
 
@@ -74,7 +74,7 @@ struct Channel5CategoryPreview: View {
                 NavigationLink("View all") { Channel5CategoryView(genres:genres,catalogue:catalogue,library:library,store:store) }
             }
             Channel5ShowRow(shows:Array(CategorySorting.sorted(store.category(genres),by:.alphabetical).prefix(20)),catalogue:catalogue,library:library)
-            if let error=store.error { Text(error).font(.callout).foregroundStyle(.secondary) }
+            if let error=store.error { Text(error).font(.tellyBody).foregroundStyle(.secondary) }
         }.task { await store.refresh() }
     }
 }
@@ -89,15 +89,15 @@ struct Channel5CategoryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:28) {
-                HStack { ProviderBadge(provider:.channel5,categoryHeading:true);Text(genres.map(\.title).joined(separator:" & ")).font(.largeTitle).bold() }
+                HStack { ProviderBadge(provider:.channel5,categoryHeading:true);Text(genres.map(\.title).joined(separator:" & ")).font(.tellyTitle) }
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:330),spacing:28)],spacing:30) {
                     ForEach(Array(shows.prefix(visible).enumerated()),id:\.element.id) { position,show in
                         NavigationLink { CatalogueShowView(show:show,catalogue:catalogue,library:library) } label: { ShowCard(show:show) }.buttonStyle(ProgrammeCardStyle())
                             .task { if position >= visible-8 { visible=min(shows.count,visible+30) } }
                     }
                 }
-                if shows.isEmpty { Text("No Channel 5 programmes are currently listed in this category.").foregroundStyle(.secondary) }
-                if let error=store.error { Text(error).foregroundStyle(.secondary) }
+                if shows.isEmpty { Text("No Channel 5 programmes are currently listed in this category.").font(.tellyBody).foregroundStyle(.secondary) }
+                if let error=store.error { Text(error).font(.tellyBody).foregroundStyle(.secondary) }
             }.padding(60)
         }.task { await store.refresh() }.onExitCommand { dismiss() }
     }
@@ -147,26 +147,26 @@ struct Channel5AccountView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:26) {
                 ProviderBadge(provider:.channel5)
-                Text(account.signedIn ? "Channel 5 account" : "Sign in to Channel 5").font(.largeTitle).bold()
+                Text(account.signedIn ? "Channel 5 account" : "Sign in to Channel 5").font(.tellyTitle)
                 if account.signedIn {
-                    Text("You’re signed in. Live channels and catch-up programmes are ready to try.").font(.title3)
+                    Text("You’re signed in. Live channels and catch-up programmes are ready to try.").font(.tellyBody)
                     Button("Sign out of Channel 5") { Task { await account.signOut();model.retry += 1 } }
                 } else if checked {
                     HStack(alignment:.top,spacing:55) {
                         if let qr=model.qr { Image(uiImage:qr).interpolation(.none).resizable().scaledToFit().frame(width:300,height:300).padding(20).background(.white).cornerRadius(16).accessibilityLabel("Scan to sign in on Channel 5’s website") }
                         VStack(alignment:.leading,spacing:22) {
-                            Text("Scan the QR code with your phone, or visit").font(.title3)
-                            Text("activate.channel5.com").font(.title2).bold()
-                            Text("Sign in to Channel 5 and enter this code:")
-                            if let code=model.code { Text(code.uppercased()).font(.system(size:66,weight:.bold,design:.monospaced)).tracking(7) }
-                            Text(model.status).foregroundStyle(.secondary)
+                            Text("Scan the QR code with your phone, or visit").font(.tellyBody)
+                            Text("activate.channel5.com").font(.tellyHeading)
+                            Text("Sign in to Channel 5 and enter this code:").font(.tellyBody)
+                            if let code=model.code { Text(code.uppercased()).font(.system(size:66,weight:.semibold,design:.monospaced)).tracking(7) }
+                            Text(model.status).font(.tellyBody).foregroundStyle(.secondary)
                         }
                     }
-                    Text("Telly will connect automatically once Channel 5 confirms your sign-in.").foregroundStyle(.secondary)
-                    if let error=model.error { Text(error).foregroundStyle(.orange) }
+                    Text("Telly will connect automatically once Channel 5 confirms your sign-in.").font(.tellyBody).foregroundStyle(.secondary)
+                    if let error=model.error { Text(error).font(.tellyBody).foregroundStyle(.orange) }
                     Button("Get a new code") { model.retry += 1 }
-                } else { Text("Checking Channel 5 sign-in…").foregroundStyle(.secondary) }
-                if let error=account.error { Text(error).foregroundStyle(.orange) }
+                } else { Text("Checking Channel 5 sign-in…").font(.tellyBody).foregroundStyle(.secondary) }
+                if let error=account.error { Text(error).font(.tellyBody).foregroundStyle(.orange) }
                 Button("Close") { dismiss() }
             }.padding(70)
         }.task(id:"\(phase)-\(model.retry)") {

@@ -209,6 +209,14 @@ actor DiscoveryCache {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(value).write(to: folder.appendingPathComponent(key + ".json"), options: .atomic)
     }
+    /// Deletes all but the most recently written files of one kind.
+    func trim(prefix: String, keep: Int) {
+        let key = URLResourceKey.contentModificationDateKey
+        let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [key])) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix(prefix) }
+            .map { ($0, (try? $0.resourceValues(forKeys: [key]).contentModificationDate) ?? .distantPast) }
+        for (file, _) in files.sorted(by: { $0.1 > $1.1 }).dropFirst(keep) { try? FileManager.default.removeItem(at: file) }
+    }
 }
 
 extension RegionalChannels {

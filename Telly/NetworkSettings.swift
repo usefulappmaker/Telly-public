@@ -41,28 +41,3 @@ import TVServices
         #endif
     }
 }
-
-/// The switches themselves, shown in Settings.
-struct NetworkSwitches: View {
-    @ObservedObject private var networks = NetworkSettings.shared
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Networks").font(.system(size: 32, weight: .bold))
-            Text("Turn off a network to hide its programmes from Home, Browse and Search, and its channels from Channels, the guide and the Top Shelf. Saved programmes and Continue Watching stay. Applies to every profile except kids profiles.")
-                .font(.system(size: 22)).foregroundStyle(.secondary)
-            ForEach(NetworkSettings.all, id: \.self) { network in
-                Toggle(isOn: Binding(get: { networks.isOn(network) }, set: { networks.set(network, on: $0) })) {
-                    HStack(spacing: 24) {
-                        Image(network.logo).renderingMode(.template).resizable().scaledToFit().frame(width: 70, height: 34).accessibilityHidden(true)
-                        Text(network.title)
-                    }
-                }.disabled(!networks.canTurnOff(network)).accessibilityIdentifier("network-" + network.rawValue)
-            }
-            if networks.hidden.count == NetworkSettings.all.count - 1 {
-                Text("At least one network has to stay on.").font(.system(size: 22)).foregroundStyle(.secondary)
-            }
-        }.padding(32).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 24))
-            .focusSection()
-    }
-}

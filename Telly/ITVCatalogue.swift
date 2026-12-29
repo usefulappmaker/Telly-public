@@ -23,7 +23,7 @@ struct ITVCategory: Identifiable {
 struct ITVCatalogueAPI {
     var fetch: (URL) async throws -> Data = { url in
         var request = URLRequest(url: url); request.timeoutInterval = 18
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await CatalogueFetch.data(request)
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               response.url?.host == url.host, data.count < 8 * 1024 * 1024 else {
             throw BBCError.message("ITV's catalogue is unavailable. Please retry.")
@@ -79,6 +79,7 @@ struct ITVCatalogueAPI {
             expectedEpisodes: isCollection ? 0 : data["totalAvailableEpisodes"] as? Int ?? 0, singleEpisode: !isCollection && data["contentType"] as? String == "film", episodes: [])
         show.providerURL = try? pageURL("/watch/\(isCollection ? "collections/" : "")\(slug)/\(raw)")
         show.catalogueDate = CategorySorting.date(data["dateTime"] as? String)
+        show.productionYear = data["productionYear"] as? Int
         show.premium = data["isPaid"] as? Bool ?? ((data["tier"] as? String).map { $0 != "FREE" }) ?? (data["tier"] as? [String]).map { !$0.contains("FREE") }
         return show
     }
@@ -155,33 +156,61 @@ struct ITVCatalogueAPI {
         for (index, group) in series.enumerated() {
             let label = group["seriesLabel"] as? String ?? "Episodes"
             let slice = "itv:series:" + (group["legacyId"] as? String ?? String(index))
-            for title in group["titles"] as? [[String: Any]] ?? [] {
-                guard let episode = episode(title, show: result, slice: slice, label: label, now: now), seen.insert(episode.id).inserted else { continue }
+            let titles = group["titles"] as? [[String: Any]] ?? []
+            for (title, shown) in zip(titles, firstShown(titles, now: now)) {
+                guard let episode = episode(title, show: result, slice: slice, label: label, shown: shown, now: now), seen.insert(episode.id).inserted else { continue }
                 episodes.append(episode)
             }
         }
-        if episodes.isEmpty, let value = props["episode"] as? [String: Any], let e = episode(value, show: result, slice: "episodes", label: "Episodes", now: now) { episodes = [e] }
+        if episodes.isEmpty, let value = props["episode"] as? [String: Any], let e = episode(value, show: result, slice: "episodes", label: "Episodes", shown: firstShown([value], now: now)[0], now: now) { episodes = [e] }
         result.episodes = episodes; result.expectedEpisodes = episodes.count
         return result
     }
-    static func episode(_ data: [String: Any], show: CatalogueShow, slice: String, label: String, now: Date) -> CatalogueEpisode? {
+    /// When each episode of one series was first on ITV, or nil where ITV's page doesn't tell.
+    ///
+    /// ITV's broadcastDateTime is the latest or next showing, so an old episode can carry its newest repeat (the
+    /// 1997 Midsomer Murders pilot said 2027). It is a first showing when it comes before the episode was added to
+    /// ITVX and soon after it was made. A series is new to ITV when at least one episode was shown as it was added;
+    /// then the others, often added all together, go by their own showing in the weeks after, and by the day they
+    /// were added while that showing is still to come. The series is judged as a whole, so that its episodes don't
+    /// end up with dates from different places.
+    static func firstShown(_ titles: [[String: Any]], now: Date = Date()) -> [String?] {
+        let day: TimeInterval = 86400
+        func age(_ raw: String?, _ made: Int?) -> Int { raw.flatMap { Int($0.prefix(4)) }.flatMap { year in made.map { year - $0 } } ?? 0 }
+        let rows = titles.map { data in
+            (raw: data["broadcastDateTime"] as? String, shown: CategorySorting.date(data["broadcastDateTime"] as? String),
+             addedRaw: data["availabilityFrom"] as? String, added: CategorySorting.date(data["availabilityFrom"] as? String),
+             made: data["productionYear"] as? Int)
+        }
+        let new = rows.contains { row in
+            guard let shown = row.shown, let added = row.added else { return false }
+            return abs(shown.timeIntervalSince(added)) <= 2 * day && age(row.raw, row.made) <= 5
+        }
+        return rows.map { row in
+            guard let added = row.added else { return nil }
+            if let shown = row.shown, shown < added.addingTimeInterval(-2 * day) { return age(row.raw, row.made) <= 3 ? row.raw : nil }
+            guard new else { return nil }
+            if let shown = row.shown, shown <= now, shown.timeIntervalSince(added) <= 60 * day { return row.raw }
+            return row.addedRaw
+        }
+    }
+    static func episode(_ data: [String: Any], show: CatalogueShow, slice: String, label: String, shown: String?, now: Date) -> CatalogueEpisode? {
         if let end = data["availabilityUntil"] as? String, let date = ISO8601DateFormatter().date(from: end), date <= now { return nil }
         if let start = data["availabilityFrom"] as? String, let date = ISO8601DateFormatter().date(from: start), date > now { return nil }
         guard let id = data["productionId"] as? String ?? data["episodeId"] as? String,
               let raw = data["playlistUrl"] as? String, let playlist = URL(string: raw),
               playlist.scheme == "https", playlist.host == "magni.itv.com", playlist.path.hasPrefix("/playlist/itvonline/") else { return nil }
-        let name = data["episodeTitle"] as? String ?? "Episode"
         let number = data["episode"] as? Int
-        let subtitle = number.map { "Episode \($0) · \(name)" } ?? name
+        let subtitle = CatalogueEpisode.label(number: number, name: data["episodeTitle"] as? String)
         var p = Programme(id: "itv:" + id, title: show.title, summary: (data["longDescription"] ?? data["description"]) as? String ?? "",
             image: image(data["image"] ?? data["imageUrl"]) ?? show.image, version: "", guidance: data["guidance"] as? String)
         p.showID = show.id; p.showTitle = show.title; p.episodeSubtitle = subtitle
         p.durationText = data["duration"] as? String; p.itvPlaylistURL = playlist
-        p.firstBroadcastDateTime = data["broadcastDateTime"] as? String
+        p.firstBroadcastDateTime = shown; p.productionYear = data["productionYear"] as? Int
         if let raw = p.firstBroadcastDateTime, let date = ISO8601DateFormatter().date(from: raw) { p.firstBroadcast = date.formatted(date: .abbreviated, time: .omitted) }
         p.premium = data["premium"] as? Bool ?? (data["tier"] as? [String]).map { !$0.contains("FREE") } ?? false
         return CatalogueEpisode(programme: p, subtitle: subtitle, duration: p.durationText ?? "", sliceID: slice,
-            seriesTitle: label, parentPosition: number, broadcastDate: data["broadcastDateTime"] as? String)
+            seriesTitle: label, parentPosition: number, broadcastDate: shown ?? data["broadcastDateTime"] as? String)
     }
     func search(_ query: String) async throws -> [CatalogueShow] {
         guard query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { return [] }

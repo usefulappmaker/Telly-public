@@ -230,7 +230,37 @@ extension LiveShelfChannel {
 
 /// Small values shared between the app and the Top Shelf extension through the App Group.
 enum TellyShared {
-    static var groupID: String? { Bundle.main.object(forInfoDictionaryKey: "TellyAppGroup") as? String }
+    static let groupID: String? = {
+        guard let preferred = Bundle.main.object(forInfoDictionaryKey: "TellyAppGroup") as? String else { return nil }
+        let own = Bundle.main.bundleURL, isShelf = own.pathExtension == "appex"
+        let app = isShelf ? own.deletingLastPathComponent().deletingLastPathComponent() : own
+        let shelf = isShelf ? own : own.appendingPathComponent("PlugIns/TellyTopShelf.appex")
+        func profile(_ bundle: URL) -> Data? { try? Data(contentsOf: bundle.appendingPathComponent("embedded.mobileprovision")) }
+        return TellyShared.chooseGroup(preferred: preferred, app: profile(app), shelf: profile(shelf)) {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
+        }
+    }()
+    /// An installer that re-signs the app may rename the App Group; the provisioning profiles say to what.
+    /// Reading the group from the profile is adapted from NuvioTVOS (GPL-3.0), December 2026; see NOTICE.md.
+    static func chooseGroup(preferred: String, app: Data?, shelf: Data?, opens: (String) -> Bool) -> String {
+        let appGroups = app.flatMap(profileGroups), shelfGroups = shelf.flatMap(profileGroups)
+        // Groups both profiles allow come first, so the app and the extension settle on the same one.
+        func rank(_ group: String) -> (Int, Int, String) {
+            let shared = [appGroups, shelfGroups].allSatisfy { $0?.contains(group) ?? true }
+            return (shared ? 0 : 1, group.hasPrefix(preferred + ".") ? 0 : 1, group)
+        }
+        let others = Set((appGroups ?? []) + (shelfGroups ?? [])).sorted { rank($0) < rank($1) }
+        return ([preferred] + others).first(where: opens) ?? preferred
+    }
+    private static func profileGroups(_ profile: Data) -> [String]? {
+        // The property list sits inside a signed (CMS) wrapper.
+        guard let start = profile.range(of: Data("<?xml".utf8)),
+              let end = profile.range(of: Data("</plist>".utf8), in: start.lowerBound..<profile.endIndex) else { return nil }
+        let xml = profile.subdata(in: start.lowerBound..<end.upperBound)
+        guard let plist = try? PropertyListSerialization.propertyList(from: xml, options: [], format: nil),
+              let entitlements = (plist as? [String: Any])?["Entitlements"] as? [String: Any] else { return nil }
+        return entitlements["com.apple.security.application-groups"] as? [String] ?? []
+    }
     static var defaults: UserDefaults? { groupID.flatMap { $0.contains("$(") ? nil : UserDefaults(suiteName: $0) } }
     private static let favouritesKey = "favouriteChannels-v1"
     /// The current profile's favourite channels, in order: the Top Shelf shows them first.

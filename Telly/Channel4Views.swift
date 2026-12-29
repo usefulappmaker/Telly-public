@@ -94,7 +94,7 @@ struct Channel4CategoryPreview: View {
                     }
                 }.padding(.vertical, 30).padding(.horizontal, 24)
             }.scrollClipDisabled().padding(.horizontal, -24)
-            if let error { Text(error).font(.callout).foregroundStyle(.secondary) }
+            if let error { Text(error).font(.tellyBody).foregroundStyle(.secondary) }
         }.task {
             guard shows.isEmpty else { return }
             var seen = Set<String>()
@@ -143,14 +143,14 @@ struct Channel4CategoryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                HStack { ProviderBadge(provider: .channel4, categoryHeading: true); Text(genres.map(\.title).joined(separator: " & ")).font(.largeTitle).bold() }
+                HStack { ProviderBadge(provider: .channel4, categoryHeading: true); Text(genres.map(\.title).joined(separator: " & ")).font(.tellyTitle) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 28)], spacing: 30) {
                     ForEach(Array(CategorySorting.sorted(state.shows,by:.alphabetical).enumerated()), id: \.element.id) { position, show in
                         NavigationLink { CatalogueShowView(show: show, catalogue: catalogue, library: library) } label: { ShowCard(show: show) }.buttonStyle(ProgrammeCardStyle())
                             .task { if position >= state.shows.count - 8 { await state.next(genres, store: catalogue.channel4) } }
                     }
                 }
-                if let error = state.error { Text(error).foregroundStyle(.secondary); Button("Retry") { Task { await state.next(genres, store: catalogue.channel4) } } }
+                if let error = state.error { Text(error).font(.tellyBody).foregroundStyle(.secondary); Button("Retry") { Task { await state.next(genres, store: catalogue.channel4) } } }
             }.padding(60)
         }.task { if state.shows.isEmpty { await state.next(genres, store: catalogue.channel4) } }.onExitCommand { dismiss() }
     }

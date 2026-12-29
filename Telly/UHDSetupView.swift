@@ -33,10 +33,9 @@ struct UHDSetupView: View {
     @StateObject private var state = UHDSetupState()
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Text("4K UHD · TwinVine").font(.title2).bold()
-            Text(state.configured ? "UHD identity connected" : "One-time setup required").foregroundStyle(state.configured ? .green : .secondary)
+            Text(state.configured ? "UHD identity connected" : "One-time setup required").font(.tellyBody).foregroundStyle(state.configured ? .green : .secondary)
             Text("Connect directly on Apple TV. Telly downloads TwinVine's UHD configuration, stores the identity on this device and checks for a compatible BBC 4K stream. No computer or helper is needed.")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.tellyBody).foregroundStyle(.secondary)
             HStack(spacing: 24) {
                 Button(state.busy ? "Connecting…" : "Connect using TwinVine") { state.connectDirect() }
                     .disabled(state.busy).accessibilityIdentifier("ConnectTwinVineDirect")
@@ -48,7 +47,7 @@ struct UHDSetupView: View {
                     }.disabled(state.busy)
                 }
             }
-            if let message = state.message { Text(message).font(.callout).accessibilityIdentifier("TwinVineSetupResult") }
+            if let message = state.message { Text(message).font(.tellyBody).accessibilityIdentifier("TwinVineSetupResult") }
         }.onAppear { state.configured = UHDIdentityVault.isConfigured }
             .onDisappear { state.cancel() }
     }

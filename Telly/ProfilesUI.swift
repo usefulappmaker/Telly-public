@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Profiles UI: Who's watching picker, profile avatars and editor, kids PIN pad, kids home.
+// Profiles UI: Who's watching picker, profile avatars, adding a profile, kids PIN pad, kids home.
 import SwiftUI
 
 struct ProfilePillStyle: ButtonStyle {
@@ -11,7 +11,7 @@ private struct ProfilePillSurface<Content: View>: View {
     let pressed: Bool
     @Environment(\.isFocused) private var focused
     var body: some View {
-        content.font(.system(size: 22, weight: .semibold))
+        content.font(.system(size: 22, weight: .medium))
             .foregroundStyle(focused ? Color.black : Color.white.opacity(0.9))
             .padding(.horizontal, 20).padding(.vertical, 16)
             .background { Capsule().fill(focused ? Color.white : Color.white.opacity(0.08)) }
@@ -32,7 +32,7 @@ struct WhoIsWatchingView: View {
     @State private var pending: String?
     var body: some View {
         VStack(spacing: 60) {
-            Text("Who's watching?").font(.system(size: 56, weight: .bold))
+            Text("Who's watching?").font(.tellyTitle)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 300), spacing: 40)], spacing: 40) {
                 ForEach(store.profiles) { profile in
                     Button { if store.needsPIN(toSelect: profile.id) { pending = profile.id } else { choose(profile.id) } } label: {
@@ -69,7 +69,7 @@ struct PINPadView: View {
     private let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Delete", "0", "Cancel"]
     var body: some View {
         VStack(spacing: 36) {
-            Text(title).font(.system(size: 40, weight: .bold)).multilineTextAlignment(.center)
+            Text(title).font(.tellyHeading).multilineTextAlignment(.center)
             HStack(spacing: 24) {
                 ForEach(0..<4, id: \.self) { i in
                     Circle().fill(i < digits.count ? Color.white : Color.white.opacity(0.2)).frame(width: 30, height: 30)
@@ -105,18 +105,19 @@ struct PINPadView: View {
 struct KidsHomeView: View {
     @ObservedObject var catalogue: CatalogueStore
     @ObservedObject var library: Library
+    let player: EpisodePlayer
     private struct Row: Identifiable { let id: String; let title: String; let shows: [CatalogueShow] }
     @State private var rows: [Row] = []
     @State private var error: String?
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 36) {
-                ContinueWatchingRow(catalogue: catalogue, library: library)
-                if rows.isEmpty && error == nil { Text("Getting CBeebies and CBBC…").foregroundStyle(.secondary) }
-                if let error { Text(error).foregroundStyle(.orange) }
+                ContinueWatchingRow(catalogue: catalogue, player: player)
+                if rows.isEmpty && error == nil { Text("Getting CBeebies and CBBC…").font(.tellyBody).foregroundStyle(.secondary) }
+                if let error { Text(error).font(.tellyBody).foregroundStyle(.orange) }
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(row.title).font(.system(size: 36, weight: .bold))
+                        Text(row.title).font(.tellyHeading)
                         ScrollView(.horizontal) {
                             LazyHStack(spacing: 36) {
                                 ForEach(row.shows) { show in
@@ -139,41 +140,40 @@ struct KidsHomeView: View {
             rows = loaded
             if loaded.isEmpty { error = "CBeebies and CBBC programmes couldn't be loaded. Try again later." }
         }
+        .episodePlayer(player, library: library, catalogue: catalogue, errorsExpire: true)
     }
 }
 
-/// Round initial avatar used in the picker and Settings.
+/// Round initial avatar with the name under it, used in the picker and when adding a profile.
 struct ProfileAvatar: View {
     let name: String
     let current: Bool
     var size: CGFloat = 200
     var body: some View {
         VStack(spacing: size * 0.09) {
-            Text(String(name.prefix(1)).uppercased()).font(.system(size: size * 0.4, weight: .bold))
+            Text(String(name.prefix(1)).uppercased()).font(.system(size: size * 0.4, weight: .semibold))
                 .frame(width: size, height: size).background(Circle().fill(Color(white: 0.26)))
                 .overlay { if current { Circle().strokeBorder(TellyColour.blue, lineWidth: max(4, size * 0.03)) } }
-            Text(name.isEmpty ? " " : name).font(.system(size: max(22, size * 0.16), weight: .semibold)).lineLimit(1)
+            Text(name.isEmpty ? " " : name).font(.system(size: max(22, size * 0.16), weight: .medium)).lineLimit(1)
         }.padding(size * 0.12)
     }
 }
 
-/// Add or edit a profile: a real text field (opens the Apple TV keyboard), Save / Switch to / Remove / Cancel.
-struct ProfileEditView: View {
+/// Add a profile: a real text field (opens the Apple TV keyboard). Changing one is done on ProfilePage.
+struct ProfileAddView: View {
     @ObservedObject private var store = ProfileStore.shared
-    let profileID: String?
     let done: () -> Void
     @State private var name = ""
-    @State private var confirmRemove = false
     @State private var kids = false
     @FocusState private var nameFocused: Bool
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
         VStack(alignment: .leading, spacing: 44) {
-            Text(profileID == nil ? "Add profile" : "Edit profile").font(.system(size: 56, weight: .bold))
+            Text("Add profile").font(.tellyTitle)
             HStack(spacing: 48) {
-                ProfileAvatar(name: trimmed.isEmpty ? "?" : trimmed, current: profileID == store.current, size: 180)
+                ProfileAvatar(name: trimmed.isEmpty ? "?" : trimmed, current: false, size: 180)
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Name").font(.system(size: 24, weight: .semibold)).foregroundStyle(.secondary)
+                    Text("Name").font(.system(size: 24, weight: .medium)).foregroundStyle(.secondary)
                     TextField("Name", text: $name).font(.system(size: 32)).frame(width: 760).focused($nameFocused)
                         .textInputAutocapitalization(.words).autocorrectionDisabled()
                     Toggle("Kids profile", isOn: $kids).frame(width: 760).padding(.top, 12)
@@ -182,30 +182,17 @@ struct ProfileEditView: View {
                 }
             }
             HStack(spacing: 24) {
-                Button(profileID == nil ? "Add profile" : "Save") {
-                    if let id = profileID { store.rename(id, to: trimmed); store.setKids(id, kids) }
-                    else if let added = store.add(trimmed) { store.setKids(added.id, kids) }
+                Button("Add profile") {
+                    if let added = store.add(trimmed) { store.setKids(added.id, kids) }
                     done()
                 }.buttonStyle(PrimaryPlayButtonStyle()).disabled(trimmed.isEmpty)
-                if let id = profileID, id != store.current {
-                    Button("Switch to") { store.rename(id, to: trimmed); store.select(id); done() }
-                }
-                if let id = profileID, store.profiles.count > 1, store.profiles.contains(where: { $0.id == id }) {
-                    Button("Remove") { confirmRemove = true }
-                }
                 Button("Cancel") { done() }
             }.buttonStyle(OutlinedActionButtonStyle())
         }.padding(90).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.black.opacity(0.55).ignoresSafeArea())
         .background(.ultraThickMaterial)
-        .onAppear {
-            if let id = profileID { name = store.name(id); kids = store.profiles.first { $0.id == id }?.kids ?? false } else { nameFocused = true }
-        }
+        .onAppear { nameFocused = true }
         .onExitCommand { done() }
-        .alert("Remove \(store.name(profileID ?? ""))?", isPresented: $confirmRemove) {
-            Button("Remove", role: .destructive) { if let id = profileID { store.remove(id) }; done() }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Their Continue Watching and Saved list will be deleted on every Apple TV.") }
     }
 }
 
@@ -221,9 +208,9 @@ private struct PrimaryPlaySurface<Content: View>: View {
     let pressed: Bool
     @Environment(\.isFocused) private var focused
     var body: some View {
-        content.font(.system(size: 36, weight: .semibold)).foregroundStyle(focused ? Color.black : Color.white)
+        content.font(.tellyButton).foregroundStyle(focused ? Color.black : Color.white)
             .lineLimit(1).fixedSize()   // never truncate "Resume 1:02:03"
-            .padding(.horizontal, 48).frame(minWidth: 260, minHeight: 84)
+            .padding(.horizontal, 48).frame(minWidth: 260, minHeight: 66)
             .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(focused ? Color.white : Color.white.opacity(0.2)))
             .scaleEffect(pressed ? 0.97 : focused ? 1.08 : 1)
             .shadow(color: .black.opacity(focused ? 0.45 : 0), radius: 22, y: 6)
@@ -241,7 +228,7 @@ struct TellySegments: View {
         HStack(spacing: 14) {
             ForEach(options, id: \.self) { option in
                 Button { selection = option } label: {
-                    Text(option).font(.system(size: 26, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 40)
+                    Text(option).font(.tellyPill).frame(maxWidth: .infinity, minHeight: 40)
                 }.buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 12))
                     .tint(selection == option ? TellyColour.blue : .gray)
                     .accessibilityAddTraits(selection == option ? .isSelected : [])

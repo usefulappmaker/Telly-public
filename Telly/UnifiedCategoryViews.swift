@@ -40,7 +40,7 @@ struct UnifiedCategoryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
-                Text(category.title).font(.largeTitle).bold()
+                Text(category.title).font(.tellyTitle)
                 if !category.bbc.isEmpty {
                     BBCNetworkCategoryPreview(title: category.title, genres: category.bbc, catalogue: catalogue, library: library)
                 }
@@ -80,9 +80,9 @@ private struct BBCNetworkCategoryPreview: View {
             }
             CategoryProgrammeRow(shows: page.shows, catalogue: catalogue, library: library)
             if let error = page.error {
-                Text(error).font(.callout).foregroundStyle(.orange)
+                Text(error).font(.tellyBody).foregroundStyle(.orange)
                 Button("Retry BBC") { Task { await page.next(genres:genres,sort:sortOrder) } }
-            } else if !page.loading && page.shows.isEmpty { Text("No BBC programmes are currently listed.").foregroundStyle(.secondary) }
+            } else if !page.loading && page.shows.isEmpty { Text("No BBC programmes are currently listed.").font(.tellyBody).foregroundStyle(.secondary) }
         }.task(id:sortRaw) { page.reset(); await page.next(genres:genres,sort:sortOrder) }
     }
 }
@@ -99,7 +99,7 @@ private struct BBCNetworkCategoryPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                HStack { ProviderBadge(provider: .bbc, categoryHeading: true); Text(title).font(.largeTitle).bold(); Spacer(); CategorySortToggle() }
+                HStack { ProviderBadge(provider: .bbc, categoryHeading: true); Text(title).font(.tellyTitle); Spacer(); CategorySortToggle() }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 28)], spacing: 30) {
                     ForEach(Array(CategorySorting.sorted(page.shows,by:sortOrder,cached:catalogue.categoryDates).enumerated()), id: \.element.id) { position, show in
                         NavigationLink { CatalogueShowView(show: show, catalogue: catalogue, library: library) } label: { ShowCard(show: show) }
@@ -108,7 +108,7 @@ private struct BBCNetworkCategoryPage: View {
                     }
                 }
                 if let error = page.error {
-                    Text(error).foregroundStyle(.orange)
+                    Text(error).font(.tellyBody).foregroundStyle(.orange)
                     Button("Retry BBC") { Task { await page.next(genres:genres,sort:sortOrder) } }
                 }
             }.padding(60)
@@ -137,9 +137,9 @@ private struct ITVCategoryPreview: View {
             }
             CategoryProgrammeRow(shows: Array(CategorySorting.sorted(shows,by:sortOrder,cached:catalogue.categoryDates).prefix(30)), catalogue: catalogue, library: library)
             if let error {
-                Text(error).font(.callout).foregroundStyle(.orange)
+                Text(error).font(.tellyBody).foregroundStyle(.orange)
                 Button("Retry ITV " + genre.title) { retry += 1 }
-            } else if !loading && shows.isEmpty { Text("No ITV programmes are currently listed.").foregroundStyle(.secondary) }
+            } else if !loading && shows.isEmpty { Text("No ITV programmes are currently listed.").font(.tellyBody).foregroundStyle(.secondary) }
         }.task(id: retry) {
             // Show saved programmes immediately, including when a refresh fails.
             if let cached = catalogue.itv.cached(genre.path) { shows = uniqueShows(cached) }
